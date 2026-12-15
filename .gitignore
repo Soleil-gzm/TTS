@@ -1,4 +1,6 @@
-# Audio files
+# ----------------------------
+# Audio datasets and recordings
+# ----------------------------
 *.wav
 *.m4a
 *.mp3
@@ -7,9 +9,17 @@
 *.ogg
 *.wma
 
+/dataset/fake_tts/
+/tasks/*/val/
+/tasks/*/wav16k/
+/tasks/*/.cache/
+
+# ----------------------------
 # Python
+# ----------------------------
 __pycache__/
 *.py[cod]
+*$py.class
 *.so
 .pytest_cache/
 .mypy_cache/
@@ -24,48 +34,46 @@ venv/
 env/
 ENV/
 
-# Jupyter Notebook
+# ----------------------------
+# Jupyter and notebooks
+# ----------------------------
 .ipynb_checkpoints/
 
-# Model weights and training outputs
+# ----------------------------
+# Downloaded models and weights
+# ----------------------------
 *.pth
 *.pt
 *.ckpt
-*.onnx
 *.safetensors
+*.safetensor
+*.onnx
 *.bin
+*.h5
+*.hdf5
 checkpoints/
 runs/
 wandb/
+/models/*/runtime/
+models/
 
-# Generated datasets and processing outputs
-1214/.cache/
-1214/val/APY210531004/
-1214/val/fake/
-1214/val/fake_paired/
-1214/val/processed/
-1214/val/processed_pair100/
-1214/val/processed_trim/
-1214/val/real/
-1214/val/test/
-1214/val/opendata/interval/
-1214/val/opendata/prosody/
-1214/val/opendata/wav/
+# ----------------------------
+# Generated benchmark outputs
+# ----------------------------
+/outputs/
 
+# ----------------------------
 # Logs and temporary files
+# ----------------------------
 *.log
 *.tmp
 *.temp
 .cache/
-*.lock
 
-# OS and IDE files
+# ----------------------------
+# OS and editor files
+# ----------------------------
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
-
-1214/val/
-models/
-dataset/
-outputs/
