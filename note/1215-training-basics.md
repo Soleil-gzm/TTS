@@ -339,6 +339,90 @@ for epoch in range(20):
 - 如果差不多 → 分类头没学到东西，可能学习率不对；
 - 如果反而降了 → 过拟合，减少 epoch 或加 dropout。
 
+### Step 5：手写循环 vs 官方框架（Trainer API）
+
+**先澄清 xtuner 的适用范围**：xtuner 是大语言模型（Qwen/Llama 等文本模型）微调框架，属于 NLP 领域。我们的任务是**音频分类**（wav2vec2），xtuner 不适用——音频模型生态的官方训练工具是 **HuggingFace Trainer API**。
+
+**两种做法对比**：
+
+| | 手写 for 循环 | Trainer API（官方框架） |
+|---|---|---|
+| 早停/验证/保存 | 自己写 | 配一行参数自动搞定 |
+| 混合精度/多卡 | 自己查资料 | 自动支持 |
+| 代码量 | 60~80 行 | 20~30 行 |
+| 出问题时 | 全在自己眼皮底下，好 debug | 框架黑盒，但社区文档全 |
+| 适合谁 | 学习原理阶段 | 正式跑实验阶段 |
+
+**建议两条腿走路**：先手写一遍（目的是亲眼看到"训练=循环+验证+保存"这个过程），再上 Trainer API 正式跑。Trainer API 长这样：
+
+```python
+from transformers import Trainer, TrainingArguments
+
+args = TrainingArguments(
+    output_dir="./output",
+    num_train_epochs=20,
+    per_device_train_batch_size=4,
+    evaluation_strategy="epoch",      # 每个epoch自动跑验证集
+    load_best_model_at_end=True,      # 训练结束自动取回最优权重
+    save_total_limit=1,               # 只保存最好的一份
+)
+trainer = Trainer(model=model, args=args, train_dataset=train_ds, eval_dataset=val_ds)
+trainer.train()   # 一行启动，里面就是那个手写的for循环
+```
+
+**关键**：用框架不等于不用懂原理。被问"训练过程是怎样的"，要能答出四步（训练→验证→对比→保存）。Trainer API 只是把这四步自动化，每一步在背后干什么必须清楚。
+
+**"两次运行之间"的含义再澄清**：epoch 之间是机器自动连跑的（20 个 epoch 一口气跑完），人插手的时机只有"一整次训练彻底跑完之后"——看完日志决定下一次改什么（lr / dropout / epoch 数），而不是每个 epoch 之间手动干预。
+
+---
+
+## 六·补：LLM / Transformer / PyTorch / TensorRT 关系图
+
+> 这四个词容易混，分属三个层次。先记住一句话：**Transformer 是图纸、LLM 是按图纸盖的语言大楼、PyTorch 是砌砖的工具、TensorRT 是大楼盖好后装的高速电梯。**
+
+### 三个层次
+
+```
+【模型/算法层】  LLM、Transformer      —— "算什么"
+【训练/研究框架】 PyTorch              —— "怎么训练"
+【部署加速工具】 TensorRT              —— "怎么让推理更快"
+```
+
+### 逐个解释
+
+| 名词 | 是什么 | 类比 | 和你任务的关系 |
+|---|---|---|---|
+| **Transformer** | 一种模型结构设计范式（2017 Google 提出），不是具体模型 | 积木图纸 | wav2vec2 内部就是 Transformer 结构；GPT/BERT 也是 |
+| **LLM** | 用 Transformer 搭的大语言模型（GPT/Qwen/Llama） | 按图纸盖的某类房子 | **你的 wav2vec2 不是 LLM**，是音频模型；xtuner（微调 LLM 的）不适用本任务 |
+| **PyTorch** | 训练/研究框架：定义模型、前向算 loss、反向传梯度、更新参数 | 砖厂+搅拌机 | **天天用**——训练、推理全靠它 |
+| **TensorRT** | 推理加速引擎：把训好的模型翻译成 GPU 跑得最快的格式（算子融合、精度压缩） | 大楼的高速电梯 | **现阶段不用碰**——单条 15ms 已够实时；等张博士要求"延时压到 10ms 以内"再学 |
+
+### 串起整条线
+
+```
+你现在做音频真伪检测（wav2vec2）：
+
+  Transformer（图纸）
+     ↓ 按图纸搭模型
+  wav2vec2-base（你的模型，95M参数）
+     ↓ 用 PyTorch 训练它
+  训好的分类头模型（产出 best.pt）
+     ↓ 上线时（可选）
+  TensorRT 加速部署（单条推理 15ms → 8ms）
+
+  LLM（GPT/Qwen）是另一条无关的线：
+  Transformer → GPT → PyTorch/xtuner 训练 → 上线部署
+  ——环境里恰好装了 xtuner-env，但和音频任务无关，别被带偏
+```
+
+### 核心疑问的回答："是处理速度吗？"
+
+**只有 TensorRT 是专门为速度服务的**：
+- Transformer：结构设计，决定模型能力上限，不管快慢；
+- LLM：一类模型，是被加速的对象，不是加速工具；
+- PyTorch：训练工具，本身不追求极致推理速度；
+- TensorRT：唯一直接为"推理速度"存在的。
+
 ---
 
 ## 七、常见坑（基于你之前的经历）
