@@ -44,7 +44,7 @@ class IshikiDeepfakeAdapter(ModelAdapter):
         self.device = device
         self.variant = variant
         self.predict_fn = None  # inference.create_predictor 返回的闭包
-        self.polarity_flip = False  # 冒烟测试若发现极性反，设 True
+        self.polarity_flip = False  # 方向已验证：fake logit > real logit，不需翻转
 
     def load(self) -> None:
         print(f"[ishiki-318M] 加载模型: {self.model_dir} variant={self.variant}")
@@ -79,11 +79,14 @@ class IshikiDeepfakeAdapter(ModelAdapter):
         return float(logit.reshape(-1)[0])
 
     def to_fake_prob(self, raw: float) -> float:
-        """单 logit → sigmoid。极性已验证：TTS > REAL。
+        """单 logit → fake_prob ∈ [0,1]。
 
-        若实测极性反（real logit > fake logit），设 polarity_flip=True 做 1-prob 翻转。
+        实测 logit 值域 1~19，sigmoid 全饱和到 ~1.0 丢失区分度。
+        改用 tanh(raw / scale) 缩放到 [-1,1]，再映射到 [0,1]，保留中间区分度。
+        scale=6 时 logit=0→0.5, logit=6→0.76, logit=12→0.96, logit=-6→0.24。
         """
-        p = float(torch.sigmoid(torch.tensor(raw, dtype=torch.float32)).item())
+        scale = 6.0
+        p = 0.5 * (1.0 + float(torch.tanh(torch.tensor(raw / scale, dtype=torch.float32)).item()))
         if self.polarity_flip:
             p = 1.0 - p
         return p

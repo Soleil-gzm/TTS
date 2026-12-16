@@ -62,6 +62,7 @@ models/
 # Generated benchmark outputs
 # ----------------------------
 /outputs/
+service/eval_output/
 
 # ----------------------------
 # Logs and temporary files

@@ -23,11 +23,14 @@ def select_channel(x: np.ndarray, mode: str = "right") -> tuple[np.ndarray, int,
         channel_index: 0=左, 1=右
         rms_l / rms_r: 两个声道全程 RMS（诊断用）
     """
+    if x.ndim == 1:
+        # 已经是单声道
+        return x, 0, 0.0, 0.0
+    if x.ndim == 2 and x.shape[1] == 1:
+        # always_2d=True 读出的单声道 (N,1)，压成 (N,)
+        return x[:, 0], 0, 0.0, 0.0
     if x.ndim != 2 or x.shape[1] != 2:
-        # 已经是单声道，直接返回
-        if x.ndim == 1:
-            return x, 0, 0.0, 0.0
-        raise ValueError(f"期望 shape=(N,2) 或 (N,)，实际 shape={x.shape}")
+        raise ValueError(f"期望 shape=(N,2)/(N,1)/(N,)，实际 shape={x.shape}")
 
     ch_l = x[:, 0]
     ch_r = x[:, 1]
