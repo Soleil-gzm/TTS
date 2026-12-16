@@ -8,6 +8,7 @@
 *.aac
 *.ogg
 *.wma
+*.zip
 
 /dataset/fake_tts/
 /tasks/*/val/

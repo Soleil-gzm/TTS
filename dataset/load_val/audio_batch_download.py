@@ -4,13 +4,13 @@ from pathlib import Path
 import requests
 
 api_url = "http://172.16.10.198:61920/audio/download/batch"
-sample_file = Path("语音助手接听.json")
-zip_file = Path("语音助手录音_001.zip")
+sample_file = Path("dataset/load_val/真人接听.json")
+zip_file = Path("dataset/load_val/真人接听_002.zip")
 
 with sample_file.open(encoding="utf-8") as f:
     samples = json.load(f)
 
-filenames = [item["recording"] for item in samples[:50]]
+filenames = [item["recording"] for item in samples[51:100]]
 if not filenames:
     raise ValueError("样本 JSON 中没有录音文件名")
 
