@@ -20,10 +20,10 @@ DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
 def load_wav(p) -> np.ndarray:
     """读任意音频文件 -> 16k 单声道 float32, 裁/补到 WIN 长度。"""
     x, sr = sf.read(str(p), dtype="float32", always_2d=True)
-    x = x.mean(axis=1)
+    x = x.mean(axis=1)          # 沿声道维求平均，立体声变单声道 (N,)
     if sr != SR:
         g = gcd(int(sr), SR)
-        x = resample_poly(x, SR // g, int(sr) // g).astype(np.float32)
+        x = resample_poly(x, SR // g, int(sr) // g).astype(np.float32)      # 重采样到SR 16000
     x = x - x.mean()
     if len(x) >= WIN:
         return x[:WIN]
