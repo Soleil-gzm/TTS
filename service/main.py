@@ -14,7 +14,7 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from pydantic import BaseModel
 
 from predictor import load_wav_from_file
-from inference import predict
+from unified_predict import predict
 from adapters.wav2vec2_base import Wav2Vec2BaseAdapter
 
 app = FastAPI(title="TTS Fake Detection Service", version="0.2")

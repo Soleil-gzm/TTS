@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 
 from predictor import load_wav_segment_raw, preprocess
-from inference import predict
+from unified_predict import predict
 from benchmark.manifest_loader import load_all_samples, BenchmarkSample
 from benchmark.log_writer import LogWriter
 
@@ -47,6 +47,8 @@ def run_benchmark(
     category: str = "both",
     warmup: int = 3,
     notes: str = "",
+    shuffle: bool = False,
+    seed: int = 42,
 ):
     """执行一次完整的 benchmark 运行。"""
     # ---- 1. 加载模型 ----
@@ -55,8 +57,9 @@ def run_benchmark(
     print(f"模型加载完成: {adapter.name}")
 
     # ---- 2. 加载样本 ----
-    samples = load_all_samples(category=category, limit=limit)
-    print(f"加载样本: {len(samples)} 条 (category={category}, limit={limit})")
+    samples = load_all_samples(
+        category=category, limit=limit, shuffle=shuffle, seed=seed)
+    print(f"加载样本: {len(samples)} 条 (category={category}, limit={limit}, shuffle={shuffle})")
 
     # ---- 3. 创建日志写入器 ----
     log_writer = LogWriter(
@@ -172,6 +175,10 @@ def main():
                         help="跑哪个类别")
     parser.add_argument("--warmup", type=int, default=3,
                         help="warmup 条数（消化 GPU 首次开销，不进日志）")
+    parser.add_argument("--shuffle", action="store_true",
+                        help="随机打乱样本顺序（默认按 manifest 顺序）")
+    parser.add_argument("--seed", type=int, default=42,
+                        help="随机种子（配合 --shuffle，保证可复现）")
     parser.add_argument("--notes", type=str, default="",
                         help="备注，会写入 run_meta.json")
     args = parser.parse_args()
@@ -183,6 +190,8 @@ def main():
         category=args.category,
         warmup=args.warmup,
         notes=args.notes,
+        shuffle=args.shuffle,
+        seed=args.seed,
     )
 
 
