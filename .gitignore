@@ -64,6 +64,7 @@ models/
 # ----------------------------
 /outputs/
 service/eval_output/
+logs/benchmark/
 
 # ----------------------------
 # Logs and temporary files

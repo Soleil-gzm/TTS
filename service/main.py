@@ -8,15 +8,20 @@
 测试：
     python test_client.py
 """
-import io
 import tempfile
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from pydantic import BaseModel
 
-from predictor import predictor, load_wav
+from predictor import load_wav_from_file
+from inference import predict
+from adapters.wav2vec2_base import Wav2Vec2BaseAdapter
 
-app = FastAPI(title="TTS Fake Detection Service", version="0.1")
+app = FastAPI(title="TTS Fake Detection Service", version="0.2")
+
+# ---- 全局单例：启动时加载模型，服务全程复用 ----
+adapter = Wav2Vec2BaseAdapter()
+adapter.load()
 
 
 class DetectResult(BaseModel):
@@ -27,7 +32,7 @@ class DetectResult(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model": "wav2vec2-base"}
+    return {"status": "ok", "model": adapter.name}
 
 
 @app.post("/detect", response_model=DetectResult)
@@ -39,18 +44,18 @@ async def detect(audio: UploadFile = File(...)):
     if len(data) == 0:
         raise HTTPException(status_code=400, detail="空文件")
 
-    # 写到临时文件，复用已验证的 load_wav（自动处理重采样）
+    # 写到临时文件，复用已验证的 load_wav_from_file（自动处理重采样）
     with tempfile.NamedTemporaryFile(suffix=f".{suffix}", delete=True) as f:
         f.write(data)
         f.flush()
         try:
-            wav = load_wav(f.name)
+            wav = load_wav_from_file(f.name)
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"音频解析失败: {e}")
 
-    prob = predictor.predict(wav)
+    result = predict(wav, adapter)
     return DetectResult(
-        fake_prob=round(prob, 4),
-        is_fake=prob >= 0.5,
-        model="wav2vec2-base",
+        fake_prob=result.fake_prob,
+        is_fake=result.is_fake,
+        model=result.model,
     )
