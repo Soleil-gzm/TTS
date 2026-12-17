@@ -48,7 +48,7 @@
 ```
 service/
 ├── main.py                  # FastAPI 生产端点（调第2、3层）
-├── predictor.py            # 共享 preprocess() + 两种加载方式
+├── audio_io.py              # 共享 preprocess() + 两种加载方式
 ├── unified_predict.py       # 统一推理入口 InferenceResult + predict()
 │                            # （注意：不叫 inference.py，避免与 ishiki 模型
 │                            #   自带的 models/.../inference.py 模块名冲突）
@@ -82,7 +82,7 @@ logs/benchmark/              # 运行日志（gitignore，不入库）
 
 ## 四、核心代码契约
 
-### 4.1 预处理（predictor.py）
+### 4.1 预处理（audio_io.py）
 
 ```python
 def preprocess(raw: np.ndarray, sr: int) -> np.ndarray:

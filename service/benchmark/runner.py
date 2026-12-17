@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
 
-from predictor import load_wav_segment_raw, preprocess
+from audio_io import load_wav_segment_raw, preprocess
 from unified_predict import predict
 from benchmark.manifest_loader import load_all_samples, BenchmarkSample
 from benchmark.log_writer import LogWriter

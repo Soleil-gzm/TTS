@@ -15,9 +15,9 @@ from pathlib import Path
 
 import numpy as np
 
-# 复用 service 目录下已验证的 load_wav（自动处理重采样 + 裁剪/补零到 64600）
+# 复用 service 目录下的 load_wav_from_file（自动处理重采样 + 取左声道 + DC去除）
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from predictor import load_wav  # noqa: E402
+from audio_io import load_wav_from_file  # noqa: E402
 
 FAKE_WAV = "/home/zimeng/work/projects/TTS/tasks/1214/val/processed/fake/fake_000.wav"
 REAL_WAV = "/home/zimeng/work/projects/TTS/tasks/1214/val/processed/real/real_000.wav"
@@ -25,8 +25,8 @@ REAL_WAV = "/home/zimeng/work/projects/TTS/tasks/1214/val/processed/real/real_00
 
 def smoke(adapter, label: str) -> None:
     """跑一条 fake + 一条 real，打印分数并断言极性。"""
-    fake_wav = load_wav(FAKE_WAV)
-    real_wav = load_wav(REAL_WAV)
+    fake_wav = load_wav_from_file(FAKE_WAV)
+    real_wav = load_wav_from_file(REAL_WAV)
 
     # 同时打印 raw 和归一化后的 prob，方便定位问题
     fake_raw = adapter.infer_raw(fake_wav)

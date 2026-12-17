@@ -13,7 +13,7 @@ import tempfile
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from pydantic import BaseModel
 
-from predictor import load_wav_from_file
+from audio_io import load_wav_from_file
 from unified_predict import predict
 from adapters.wav2vec2_base import Wav2Vec2BaseAdapter
 

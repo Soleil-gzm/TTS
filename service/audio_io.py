@@ -73,10 +73,10 @@ def load_wav_segment_raw(p, start_sec: float, window_sec: float) -> tuple[np.nda
                 f"start_sec={start_sec} 超出文件时长 {total_sec:.2f}s: {p}"
             )
         f.seek(int(start_sec * f.samplerate))
-        remaining = f.frames - f.tell()
-        n_read = min(int(window_sec * f.samplerate), remaining)
-        raw = f.read(n_read, dtype="float32", always_2d=True)
-        sr = f.samplerate
+        remaining = f.frames - f.tell()        # 当前位置到文件尾还剩多少帧
+        n_read = min(int(window_sec * f.samplerate), remaining)  # 取请求长度和剩余长度的较小值
+        raw = f.read(n_read, dtype="float32", always_2d=True)    # 从当前位置读 n_read 帧
+        sr = f.samplerate                       # 记录采样率
 
     actual_window_sec = n_read / sr
     return raw, sr, actual_window_sec
