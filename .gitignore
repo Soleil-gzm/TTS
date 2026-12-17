@@ -15,6 +15,7 @@
 /tasks/*/wav16k/
 /tasks/*/.cache/
 dataset/data_left_no_ring/
+dataset/tts/
 
 # ----------------------------
 # Python
@@ -73,6 +74,7 @@ logs/benchmark/
 *.tmp
 *.temp
 .cache/
+/home/zimeng/work/projects/TTS/logs/
 
 # ----------------------------
 # OS and editor files
