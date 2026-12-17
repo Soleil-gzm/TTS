@@ -48,6 +48,7 @@ class LogWriter:
 
     def __init__(self, model_name: str, window_sec: float,
                  model_dir: str, device: str,
+                 threshold: float,
                  manifest_paths: list[str], notes: str = ""):
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         win_str = f"{window_sec:.1f}".replace(".", "_")
@@ -61,6 +62,7 @@ class LogWriter:
             "model_name": model_name,
             "model_dir": model_dir,
             "device": device,
+            "threshold": threshold,
             "window_sec": window_sec,
             "manifest_paths": manifest_paths,
             "notes": notes,
@@ -113,6 +115,23 @@ class LogWriter:
         fake_correct = sum(1 for s in samples if s["gt_label"] == "fake" and s["correct"])
         real_correct = sum(1 for s in samples if s["gt_label"] == "real" and s["correct"])
 
+        # raw_score 分布（按真值标签分组，用于校准阈值）
+        fake_raw = [s["raw_score"] for s in samples if s["gt_label"] == "fake" and s.get("raw_score") is not None]
+        real_raw = [s["raw_score"] for s in samples if s["gt_label"] == "real" and s.get("raw_score") is not None]
+
+        def _raw_stats(vals: list[float]) -> dict:
+            if not vals:
+                return {"count": 0, "min": 0, "mean": 0, "max": 0, "p10": 0, "p90": 0}
+            arr = np.array(vals)
+            return {
+                "count": len(vals),
+                "min": round(float(arr.min()), 4),
+                "mean": round(float(arr.mean()), 4),
+                "max": round(float(arr.max()), 4),
+                "p10": round(float(np.percentile(arr, 10)), 4),
+                "p90": round(float(np.percentile(arr, 90)), 4),
+            }
+
         summary = {
             "accuracy": accuracy,
             "confusion_matrix": {"TP": tp, "FN": fn, "FP": fp, "TN": tn},
@@ -125,6 +144,10 @@ class LogWriter:
             "per_label_accuracy": {
                 "fake": round(fake_correct / fake_count, 4) if fake_count else 0,
                 "real": round(real_correct / real_count, 4) if real_count else 0,
+            },
+            "raw_score_distribution": {
+                "fake": _raw_stats(fake_raw),
+                "real": _raw_stats(real_raw),
             },
         }
 

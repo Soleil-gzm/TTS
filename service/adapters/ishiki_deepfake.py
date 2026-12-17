@@ -16,6 +16,7 @@ from .base import ModelAdapter
 
 ISHIKI_DIR = "/home/zimeng/work/projects/TTS/models/ishiki-deepfake-0.5"
 DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
+MIN_LEN = 64600      # 模型内部 decode_pad 期望 64600，STFT(center=False,win=400,hop=160) 需此长度出 400 帧
 
 
 def _ensure_stub_modules() -> None:
@@ -38,6 +39,7 @@ class IshikiDeepfakeAdapter(ModelAdapter):
     """
 
     name = "ishiki-318M"
+    threshold = 10.0          # 实测 logit 值域 1~19，先用 6.0 占位，跑一批后校准
 
     def __init__(self, model_dir: str = ISHIKI_DIR, device: str = DEVICE, variant: str = "318M"):
         self.model_dir = model_dir
@@ -71,22 +73,27 @@ class IshikiDeepfakeAdapter(ModelAdapter):
     def infer_raw(self, wav: np.ndarray) -> float:
         """输入单条 (N,) → 返回单 logit（float）。
 
-        create_predictor 的 predict 接受 batch（np.ndarray list 或 2D array），
-        内部做 forward_crop_batch。这里包成 batch_size=1 调用。
+        长度处理与模型自带 decode_pad 一致：
+          不足 64600 → 循环 tile 填充到 64600（不是补零）
+          超过 64600 → 截断到 64600
+        这样 STFT(center=False, win=400, hop=160) 能刚好出 400 帧。
         """
-        # predict(wavs1) 接受 1D 或 2D np array，返回 shape=(N,) 的 float32 logits
+        n = len(wav)
+        if n >= MIN_LEN:
+            wav = wav[:MIN_LEN]
+        else:
+            reps = int(MIN_LEN / n) + 1
+            wav = np.tile(wav, reps)[:MIN_LEN].astype(np.float32)
+
         logit = self.predict_fn(wav[np.newaxis, :])  # (1,) ndarray
         return float(logit.reshape(-1)[0])
 
     def to_fake_prob(self, raw: float) -> float:
-        """单 logit → fake_prob ∈ [0,1]。
+        """直接返回原始 logit，不做 tanh 缩放。
 
-        实测 logit 值域 1~19，sigmoid 全饱和到 ~1.0 丢失区分度。
-        改用 tanh(raw / scale) 缩放到 [-1,1]，再映射到 [0,1]，保留中间区分度。
-        scale=6 时 logit=0→0.5, logit=6→0.76, logit=12→0.96, logit=-6→0.24。
+        实测 logit 值域 1~19。阈值由统一 predict() 用 adapter.threshold 判断。
+        benchmark 日志会记录 raw_logit，跑完后看分布再调 threshold。
         """
-        scale = 6.0
-        p = 0.5 * (1.0 + float(torch.tanh(torch.tensor(raw / scale, dtype=torch.float32)).item()))
         if self.polarity_flip:
-            p = 1.0 - p
-        return p
+            return -raw
+        return raw

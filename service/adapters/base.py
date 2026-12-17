@@ -25,6 +25,9 @@ class ModelAdapter(ABC):
     #: 模型名（日志和 config 用）
     name: str = "base"
 
+    #: 判定阈值。wav2vec2 用 softmax prob（默认0.5），ishiki 用原始 logit（需实测校准）
+    threshold: float = 0.5
+
     @abstractmethod
     def load(self) -> None:
         """加载模型权重到设备。启动时调用一次。"""
@@ -40,11 +43,23 @@ class ModelAdapter(ABC):
         """极性归一化：raw → fake_prob ∈ [0,1]。极性反了就在这里翻转，永远不泄到上游。"""
         ...
 
-    def predict(self, wav: np.ndarray) -> float:
-        """统一入口：上游只调这个。输入 (WIN,) float32，返回 fake_prob。"""
+    def predict(self, wav: np.ndarray) -> tuple[float, float]:
+        """统一入口：上游只调这个。
+
+        Returns:
+            (raw_score, fake_prob)
+            raw_score: 模型原始分数（wav2vec2=2列logits，ishiki=单logit）
+            fake_prob: 归一化到 [0,1] 的 fake 概率
+        """
         wav = self._validate(wav)
         raw = self.infer_raw(wav)
-        return self.to_fake_prob(raw)
+        prob = self.to_fake_prob(raw)
+        # 把 raw 压成 float 方便存日志
+        if isinstance(raw, np.ndarray):
+            raw_float = float(raw[0]) if raw.size == 1 else float(raw.mean())
+        else:
+            raw_float = float(raw)
+        return raw_float, prob
 
     @staticmethod
     def _validate(wav: np.ndarray) -> np.ndarray:

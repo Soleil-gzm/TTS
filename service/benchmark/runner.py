@@ -64,6 +64,7 @@ def run_benchmark(
         window_sec=window_sec,
         model_dir=getattr(adapter, "model_dir", ""),
         device=getattr(adapter, "device", "unknown"),
+        threshold=adapter.threshold,
         manifest_paths=[
             "dataset/data_left_no_ring/manifest_fake_webrtcvad.jsonl",
             "dataset/data_left_no_ring/manifest_real_webrtcvad.jsonl",
@@ -119,7 +120,9 @@ def run_benchmark(
                 "t_preprocess_ms": round((t2 - t1) * 1000, 2),
                 "t_infer_ms": round((t3 - t2) * 1000, 2),
                 "t_total_ms": round((t3 - t0) * 1000, 2),
+                "raw_score": result.raw_score,
                 "fake_prob": result.fake_prob,
+                "threshold": result.threshold,
                 "pred_label": "fake" if result.is_fake else "real",
                 "correct": ("fake" if result.is_fake else "real") == s.category,
                 "warning": warning,

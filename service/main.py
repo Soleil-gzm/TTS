@@ -25,9 +25,11 @@ adapter.load()
 
 
 class DetectResult(BaseModel):
-    fake_prob: float       # 0~1，越高越像 TTS 合成
-    is_fake: bool          # fake_prob >= 0.5 判为合成
-    model: str             # 当前用的哪个模型
+    raw_score: float        # 模型原始分数（wav2vec2=softmax prob，ishiki=logit）
+    fake_prob: float        # 归一化概率
+    is_fake: bool           # raw_score >= threshold 判为合成
+    model: str              # 当前用的哪个模型
+    threshold: float        # 当前用的阈值
 
 
 @app.get("/health")
@@ -55,7 +57,9 @@ async def detect(audio: UploadFile = File(...)):
 
     result = predict(wav, adapter)
     return DetectResult(
+        raw_score=result.raw_score,
         fake_prob=result.fake_prob,
         is_fake=result.is_fake,
         model=result.model,
+        threshold=result.threshold,
     )
