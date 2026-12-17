@@ -1,0 +1,69 @@
+# =============================================================================
+# data_left_no_ring 预处理管线配置
+#
+# 【环境准备】（只需一次）
+#   conda activate tts-env
+#   pip install pyyaml numpy webrtcvad "setuptools<81"
+#   pip install torch==2.1.2 torchaudio==2.1.2 --index-url https://download.pytorch.org/whl/cu121
+#
+# 【日常运行】（激活环境后，在本目录下直接 python 即可）
+#   cd /home/zimeng/work/projects/TTS/service/preprocess
+#
+#   python 01_split_channels.py            # 拆声道（按下方 enabled 开关）
+#   python 02_trim_no_ring_tail.py          # 去响铃
+#   python 03_label_speech.py               # 打标签
+#
+#   # 强制跑（无视 enabled=false）
+#   python 01_split_channels.py --run
+#
+#   # 只看配置不跑
+#   python 03_label_speech.py --print-config
+#
+#   # 03 跑 A(webrtcvad) vs C(silero) 对比
+#   python 03_label_speech.py --compare
+#
+# 【开关】每步 enabled=false 就跳过，改 true 或加 --run 才执行
+# =============================================================================
+
+
+# ---------------- 01 拆声道：raw 立体声 wav -> split/{real,fake}/{left,right} ----------------
+step_01_split:
+  enabled: false
+  raw_root: /home/zimeng/work/projects/TTS/dataset/load_val/seed_42_zip
+  out_root: /home/zimeng/work/projects/TTS/dataset/load_val/seed_42_zip/split
+  category_map:
+    raw_real: real
+    raw_fake: fake
+
+
+# ---------------- 02 去响铃：按 JSON duration 从 wav 末尾往前切 ----------------
+step_02_no_ring:
+  enabled: false
+  raw_root: /home/zimeng/work/projects/TTS/dataset/load_val/seed_42_zip/split
+  out_root: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring
+  real_json: /home/zimeng/work/projects/TTS/dataset/load_val/真人接听.json
+  fake_json: /home/zimeng/work/projects/TTS/dataset/load_val/语音助手接听.json
+
+
+# ---------------- 03 打标签：输出分 cat + 分 method 的 jsonl ----------------
+step_03_label:
+  enabled: true
+  data_root: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring
+  out_dir: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring
+  methods:           # 要跑的 VAD 方法列表
+    # - webrtcvad
+    - silero
+  compare: false     # true = 强制跑 webrtcvad vs silero 对比
+  compare_n: 5       # 对比模式每类抽几条
+  categories:
+    - fake
+    - real
+  vad:
+    webrtcvad:
+      aggressiveness: 2   # 0~3，越大越严格
+      frame_ms: 30       # 仅支持 10/20/30
+    silero:
+      threshold: 0.5     # 人声概率阈值
+    min_seg_ms: 200          # 短于该值的段丢弃
+    min_silence_merge_ms: 300  # 两段间隔小于该值则合并
+    pad_ms: 40               # 段前后保护边

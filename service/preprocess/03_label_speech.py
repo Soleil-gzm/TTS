@@ -22,14 +22,15 @@ from pathlib import Path
 
 import numpy as np
 
-CONFIG_PATH = Path(__file__).parent / "pipeline_config.json"
+CONFIG_PATH = Path(__file__).parent / "pipeline_config.yaml"
 
 EXPECT_SR = 8000
 EXPECT_CH = 1
 
 
 def load_cfg(step: str) -> dict:
-    return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))[step]
+    import yaml
+    return yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))[step]
 
 
 # ---------------- wav 读取 ----------------

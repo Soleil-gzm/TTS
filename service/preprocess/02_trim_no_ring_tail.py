@@ -19,11 +19,12 @@ from pathlib import Path
 
 import numpy as np
 
-CONFIG_PATH = Path(__file__).parent / "pipeline_config.json"
+CONFIG_PATH = Path(__file__).parent / "pipeline_config.yaml"
 
 
 def load_cfg(step: str) -> dict:
-    cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    import yaml
+    cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
     return cfg[step]
 
 
