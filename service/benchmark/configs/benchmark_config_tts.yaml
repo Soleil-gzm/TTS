@@ -1,17 +1,20 @@
 # =============================================================================
-# fake_tts 数据集 benchmark 配置（先跑 ishiki）
+# TTS 数据集 benchmark 配置（ishiki 模型，fake / real 分别跑）
 #
 # 【前置步骤】（先跑预处理生成 manifest）
 #   cd /home/zimeng/work/projects/TTS/service/preprocess
-#   python 00_mp3_to_wav.py                                  # mp3 -> wav
+#   python 00_mp3_to_wav.py                                            # mp3 -> wav
 #   python 03_label_speech.py --config pipeline_config_tts.yaml --run   # 打标签
 #
-# 【日常运行】（激活环境后）
+# 【跑 fake 类】（100 条 TTS）
 #   cd /home/zimeng/work/projects/TTS/service/benchmark
-#   python runner.py --config configs/benchmark_config_tts.yaml
+#   python runner.py --config configs/benchmark_config_tts_fake.yaml
+#
+# 【跑 real 类】（378 条真人语音）
+#   python runner.py --config configs/benchmark_config_tts_real.yaml
 #
 # 【只看配置不跑】
-#   python runner.py --config configs/benchmark_config_tts.yaml --print-config
+#   python runner.py --config configs/benchmark_config_tts_fake.yaml --print-config
 # =============================================================================
 
 # ---------------- 模型选择 ----------------
@@ -20,16 +23,21 @@ model: ishiki
 
 # ---------------- 窗口与取数 ----------------
 window_sec: 4.0          # 从 start_sec 起截取的窗口长度（秒）
-limit: null              # 每个类别最多跑多少条；null = 全量（100 条 fake）
-category: fake           # fake / real / mix（本次先只跑 fake 类）
+limit: null              # 每个类别最多跑多少条；null = 全量
 warmup: 3                # 前 N 条白跑不进日志，消化 CUDA 首次开销
 
-# ---------------- 路径（指向 fake_tts 数据集） ----------------
-dataset_root: /home/zimeng/work/projects/TTS/dataset/fake_tts
-manifest_fake: /home/zimeng/work/projects/TTS/dataset/fake_tts/manifest_fake_webrtcvad.jsonl
-manifest_real: null     # 本次只跑 fake，不需要 real manifest
-logs_root: /home/zimeng/work/projects/TTS/logs/benchmark
+# ---------------- 路径（全部直接写绝对路径，不做拼接） ----------------
+# manifest 文件
+manifest_fake: /home/zimeng/work/projects/TTS/dataset/tts/manifest_fake_webrtcvad.jsonl
+manifest_real: /home/zimeng/work/projects/TTS/dataset/tts/manifest_real_webrtcvad.jsonl
+
+# wav 文件目录（fake / real 各自的 wav 所在目录）
+wav_dir_fake: /home/zimeng/work/projects/TTS/dataset/tts/fake_tts
+wav_dir_real: /home/zimeng/work/projects/TTS/dataset/tts/real_tts
+
+# 日志输出目录
+logs_root: /home/zimeng/work/projects/TTS/logs/benchmark_tts
 project_root: /home/zimeng/work/projects/TTS   # git 信息采集用
 
 # ---------------- 备注（写入 run_meta.json） ----------------
-notes: "fake_tts 数据集 100 条 TTS，先用 ishiki 单跑 fake 类"
+notes: "TTS 数据集，ishiki 模型"

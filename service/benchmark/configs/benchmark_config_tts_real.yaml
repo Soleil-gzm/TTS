@@ -1,0 +1,27 @@
+# =============================================================================
+# TTS 数据集 benchmark：real 类（378 条真人语音），ishiki 模型
+#
+# 【运行】
+#   cd /home/zimeng/work/projects/TTS/service/benchmark
+#   python runner.py --config configs/benchmark_config_tts_real.yaml
+# =============================================================================
+
+# ---------------- 模型选择 ----------------
+model: ishiki
+
+# ---------------- 窗口与取数 ----------------
+window_sec: 4.0
+limit: null              # null = 全量（378 条）
+category: real           # 只跑 real 类
+warmup: 3
+
+# ---------------- 路径（全部绝对路径，不做拼接） ----------------
+manifest_fake: /home/zimeng/work/projects/TTS/dataset/tts/manifest_fake_webrtcvad.jsonl
+manifest_real: /home/zimeng/work/projects/TTS/dataset/tts/manifest_real_webrtcvad.jsonl
+wav_dir_fake: /home/zimeng/work/projects/TTS/dataset/tts/fake_tts
+wav_dir_real: /home/zimeng/work/projects/TTS/dataset/tts/real_tts
+logs_root: /home/zimeng/work/projects/TTS/logs/benchmark_tts
+project_root: /home/zimeng/work/projects/TTS
+
+# ---------------- 备注 ----------------
+notes: "TTS 数据集 real 类（378 条），ishiki 模型"

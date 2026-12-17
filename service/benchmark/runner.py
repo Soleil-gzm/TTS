@@ -64,7 +64,8 @@ def run_benchmark(cfg: BenchmarkConfig):
         real_manifest=cfg.manifest_real,
         category=cfg.category,
         limit=cfg.limit,
-        dataset_root=cfg.dataset_root,
+        wav_dir_fake=cfg.wav_dir_fake,
+        wav_dir_real=cfg.wav_dir_real,
     )
     print(f"加载样本: {len(samples)} 条 (category={cfg.category}, limit={cfg.limit})")
 
@@ -209,9 +210,10 @@ def main():
             "category": cfg.category,
             "warmup": cfg.warmup,
             "notes": cfg.notes,
-            "dataset_root": str(cfg.dataset_root),
             "manifest_fake": str(cfg.manifest_fake),
             "manifest_real": str(cfg.manifest_real),
+            "wav_dir_fake": str(cfg.wav_dir_fake),
+            "wav_dir_real": str(cfg.wav_dir_real),
             "logs_root": str(cfg.logs_root),
             "project_root": str(cfg.project_root),
         }, ensure_ascii=False, indent=2))

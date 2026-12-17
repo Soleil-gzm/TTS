@@ -4,7 +4,7 @@
     cfg = load_config("configs/benchmark_config.yaml")
     cfg = load_config("configs/benchmark_config.yaml", cli_overrides={"window_sec": 2.0})
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -24,9 +24,10 @@ class BenchmarkConfig:
     category: str
     warmup: int
     notes: str
-    dataset_root: Path
     manifest_fake: Path
     manifest_real: Path
+    wav_dir_fake: Path
+    wav_dir_real: Path
     logs_root: Path
     project_root: Path
 
@@ -43,18 +44,25 @@ class BenchmarkConfig:
         if self.warmup < 0:
             raise ValueError(f"warmup 必须 >= 0，当前: {self.warmup}")
 
-        self.dataset_root = Path(self.dataset_root)
-        self.project_root = Path(self.project_root)
+        # ---- 路径全部转成 Path，不做任何拼接 ----
+        self.manifest_fake = Path(self.manifest_fake)
+        self.manifest_real = Path(self.manifest_real)
+        self.wav_dir_fake = Path(self.wav_dir_fake)
+        self.wav_dir_real = Path(self.wav_dir_real)
         self.logs_root = Path(self.logs_root)
-        # null / None -> 默认路径
-        if self.manifest_fake is None:
-            self.manifest_fake = self.dataset_root / "manifest_fake_webrtcvad.jsonl"
-        else:
-            self.manifest_fake = Path(self.manifest_fake)
-        if self.manifest_real is None:
-            self.manifest_real = self.dataset_root / "manifest_real_webrtcvad.jsonl"
-        else:
-            self.manifest_real = Path(self.manifest_real)
+        self.project_root = Path(self.project_root)
+
+        # ---- 路径存在性校验（不静默通过） ----
+        if self.category in ("fake", "mix"):
+            if not self.manifest_fake.exists():
+                raise FileNotFoundError(f"manifest_fake 不存在: {self.manifest_fake}")
+            if not self.wav_dir_fake.exists():
+                raise FileNotFoundError(f"wav_dir_fake 不存在: {self.wav_dir_fake}")
+        if self.category in ("real", "mix"):
+            if not self.manifest_real.exists():
+                raise FileNotFoundError(f"manifest_real 不存在: {self.manifest_real}")
+            if not self.wav_dir_real.exists():
+                raise FileNotFoundError(f"wav_dir_real 不存在: {self.wav_dir_real}")
 
 
 def load_config(
@@ -86,10 +94,10 @@ def load_config(
             category=raw.get("category", "mix"),
             warmup=raw.get("warmup", 3),
             notes=raw.get("notes", ""),
-            dataset_root=raw.get("dataset_root",
-                                 "/home/zimeng/work/projects/TTS/dataset/data_left_no_ring"),
-            manifest_fake=raw.get("manifest_fake"),
-            manifest_real=raw.get("manifest_real"),
+            manifest_fake=raw["manifest_fake"],
+            manifest_real=raw["manifest_real"],
+            wav_dir_fake=raw["wav_dir_fake"],
+            wav_dir_real=raw["wav_dir_real"],
             logs_root=raw.get("logs_root",
                               "/home/zimeng/work/projects/TTS/logs/benchmark"),
             project_root=raw.get("project_root",
