@@ -35,8 +35,16 @@ def load_cfg(step: str, config_path: Path | None = None) -> dict:
 
 
 # ---------------- wav 读取 ----------------
+# webrtcvad 支持的采样率（8k/16k/32k/48k），其它采样率先重采样到 16k
+WEBRTCVAD_SUPPORTED_SR = (8000, 16000, 32000, 48000)
+VAD_TARGET_SR = 16000
+
+
 def read_wav_pcm(path: Path):
-    """读 16bit PCM wav，返回 (sr, nch, samples_float64[-1,1])。只读。"""
+    """读 16bit PCM wav，返回 (sr, nch, samples_float64[-1,1])。只读。
+
+    如果采样率不在 webrtcvad 支持列表（8k/16k/32k/48k），自动重采样到 16k。
+    """
     with wave.open(str(path), "rb") as w:
         sr = w.getframerate()
         nch = w.getnchannels()
@@ -48,6 +56,15 @@ def read_wav_pcm(path: Path):
     pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float64) / 32768.0
     if nch == 2:
         pcm = pcm.reshape(-1, 2).mean(axis=1)
+
+    # 采样率不在 webrtcvad 支持列表 -> 重采样到 16k
+    if sr not in WEBRTCVAD_SUPPORTED_SR:
+        from math import gcd
+        from scipy.signal import resample_poly
+        g = gcd(sr, VAD_TARGET_SR)
+        pcm = resample_poly(pcm, VAD_TARGET_SR // g, sr // g)
+        sr = VAD_TARGET_SR
+
     return sr, nch, pcm
 
 
@@ -108,7 +125,15 @@ def frames_to_segments(flags, frame_sec, total_sec, min_seg_ms, min_merge_ms, pa
 
 
 # ---------------- 单文件打标签 ----------------
-def label_one(path, method, vad_cfg):
+def label_one(path, method, vad_cfg, category):
+    """打单文件标签。
+
+    Args:
+        path: wav 文件路径
+        method: VAD 方法
+        vad_cfg: VAD 参数
+        category: 从 yaml 配置传入的类别标签（不再从目录名推导）
+    """
     sr, nch, pcm = read_wav_pcm(path)
     total_sec = len(pcm) / sr
     warnings = []
@@ -143,7 +168,7 @@ def label_one(path, method, vad_cfg):
 
     return {
         "file_name": path.name,
-        "category": path.parent.name,
+        "category": category,
         "sample_rate": sr,
         "channels": nch,
         "duration_sec": round(total_sec, 3),
@@ -165,14 +190,20 @@ def label_one(path, method, vad_cfg):
 
 
 def iter_wavs(data_root, cats, compare, compare_n):
-    picked = []
-    for cat in cats:
-        wavs = sorted((data_root / cat).glob("*.wav"))
-        if compare:
-            idx = np.linspace(0, len(wavs) - 1, compare_n).astype(int)
-            wavs = [wavs[i] for i in idx]
-        picked.extend((cat, p) for p in wavs)
-    return picked
+    """遍历 data_root 下的 wav 文件。
+
+    取数规则：直接扫描 data_root/*.wav（平铺目录），不再往里拼 <cat> 子目录。
+    category 标签由 yaml 配置传入，不再从目录名推导。
+    """
+    wavs = sorted(Path(data_root).glob("*.wav"))
+    if not wavs:
+        raise FileNotFoundError(f"{data_root} 下没找到任何 wav 文件")
+    if compare:
+        idx = np.linspace(0, len(wavs) - 1, compare_n).astype(int)
+        wavs = [wavs[i] for i in idx]
+    # 单 category 模式：所有 wav 都属于 yaml 里配置的那个 category
+    cat = cats[0] if cats else "unknown"
+    return [(cat, p) for p in wavs]
 
 
 def run(cfg, force_compare=False):
@@ -197,7 +228,7 @@ def run(cfg, force_compare=False):
     summary = {m: {"ok": 0, "warn": 0, "seg_hist": {}} for m in methods}
     for cat, path in files:
         for m in methods:
-            rec = label_one(path, m, vad_cfg)
+            rec = label_one(path, m, vad_cfg, category=cat)
             writers[(m, cat)].write(json.dumps(rec, ensure_ascii=False) + "\n")
             summary[m]["ok"] += 1
             if rec["warnings"]:

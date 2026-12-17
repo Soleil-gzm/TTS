@@ -44,14 +44,14 @@ step_02_no_ring:
 # ---------------- 03 打标签：为 fake_tts 生成 manifest ----------------
 step_03_label:
   enabled: true
-  data_root: /home/zimeng/work/projects/TTS/dataset/fake_tts
-  out_dir: /home/zimeng/work/projects/TTS/dataset/fake_tts
+  data_root: /home/zimeng/work/projects/TTS/dataset/tts/real_tts
+  out_dir: /home/zimeng/work/projects/TTS/dataset/tts
   methods:
     - webrtcvad
   compare: false
   compare_n: 5
   categories:
-    - fake
+    - real
   vad:
     webrtcvad:
       aggressiveness: 2
