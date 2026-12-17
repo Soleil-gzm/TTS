@@ -74,7 +74,7 @@ logs/benchmark/
 *.tmp
 *.temp
 .cache/
-/home/zimeng/work/projects/TTS/logs/
+logs/
 
 # ----------------------------
 # OS and editor files
