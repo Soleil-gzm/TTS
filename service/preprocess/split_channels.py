@@ -21,7 +21,7 @@ from pathlib import Path
 import soundfile as sf
 import numpy as np
 
-RAW_ROOT = Path("/home/zimeng/work/projects/TTS/dataset/load_val")
+RAW_ROOT = Path("dataset/load_val/seed_42_zip")
 SPLIT_ROOT = RAW_ROOT / "split"
 
 # raw_real / raw_fake → split/real / split/fake

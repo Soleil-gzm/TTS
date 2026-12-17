@@ -12,7 +12,7 @@
 import zipfile
 from pathlib import Path
 
-BASE_DIR = Path("dataset/load_val")
+BASE_DIR = Path("dataset/load_val/seed_42_zip")
 
 # (zip 文件名前缀, 解压目标目录)
 CATEGORY_MAP = {

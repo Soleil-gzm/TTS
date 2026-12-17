@@ -22,8 +22,8 @@ import json
 import wave
 from pathlib import Path
 
-RAW_ROOT = Path("/home/zimeng/work/projects/TTS/dataset/data_left/raw")
-OUT_ROOT = Path("/home/zimeng/work/projects/TTS/dataset/data_left/no_ring")
+RAW_ROOT = Path("/home/zimeng/work/projects/TTS/dataset/load_val/seed_42_zip/split")
+OUT_ROOT = Path("/home/zimeng/work/projects/TTS/dataset/data_left_no_ring")
 
 # JSON 文件 → 输出子目录类别
 JSON_MAP = {
