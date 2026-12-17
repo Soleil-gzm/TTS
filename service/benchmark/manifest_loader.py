@@ -7,7 +7,6 @@
   - duration_sec = 文件总时长（用于边界检查）
 """
 import json
-import random
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -74,20 +73,21 @@ def load_manifest(manifest_path: str | Path) -> list[BenchmarkSample]:
 def load_all_samples(
     fake_manifest: str | Path | None = None,
     real_manifest: str | Path | None = None,
-    category: str = "both",
+    category: str = "mix",
     limit: int | None = None,
-    shuffle: bool = False,
-    seed: int = 42,
 ) -> list[BenchmarkSample]:
     """加载 fake + real 两个 manifest，合成样本列表。
+
+    取数规则：按 manifest 顺序从头取，不随机。
 
     Args:
         fake_manifest: fake manifest 路径，默认 dataset 下的标准路径
         real_manifest: real manifest 路径
-        category: "fake" / "real" / "both"
+        category: "fake" / "real" / "mix"
+            - "fake":  只取 fake，limit 条
+            - "real":  只取 real，limit 条
+            - "mix":   fake 取 limit 条 + real 取 limit 条 = 2*limit 条
         limit: 每个类别最多取多少条（None = 全部）
-        shuffle: 是否随机打乱（默认按 manifest 顺序）
-        seed: 随机种子，保证可复现
 
     Returns:
         混合后的样本列表
@@ -96,19 +96,13 @@ def load_all_samples(
     real_manifest = real_manifest or DATASET_ROOT / "manifest_real_webrtcvad.jsonl"
 
     samples = []
-    if category in ("fake", "both"):
+    if category in ("fake", "mix"):
         fake_samples = load_manifest(fake_manifest)
-        if shuffle:
-            rng = random.Random(seed)
-            rng.shuffle(fake_samples)
         if limit:
             fake_samples = fake_samples[:limit]
         samples.extend(fake_samples)
-    if category in ("real", "both"):
+    if category in ("real", "mix"):
         real_samples = load_manifest(real_manifest)
-        if shuffle:
-            rng = random.Random(seed)
-            rng.shuffle(real_samples)
         if limit:
             real_samples = real_samples[:limit]
         samples.extend(real_samples)

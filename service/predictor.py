@@ -30,7 +30,7 @@ def preprocess(raw: np.ndarray, sr: int) -> np.ndarray:
         (N,) float32, 16kHz 单声道
     """
     if raw.ndim > 1:
-        raw = raw.mean(axis=1)  # 立体声→单声道
+        raw = raw[:, 0]  # 取左声道（数据集为 data_left_no_ring，只取 left channel）
     if sr != SR:
         g = gcd(int(sr), SR)
         raw = resample_poly(raw, SR // g, int(sr) // g).astype(np.float32)
