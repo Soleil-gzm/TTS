@@ -30,7 +30,7 @@ adapter.threshold = cfg.threshold_primary   # 用 yaml 里的阈值覆盖类属�
 
 
 class DetectResult(BaseModel):
-    raw_score: float        # 模型原始分数（wav2vec2=softmax prob，ishiki=logit）
+    raw_score: float        # 模型原始分数压成的标量（模型间含义不同）
     fake_prob: float        # 归一化概率
     is_fake: bool           # fake_prob >= threshold_primary 判为合成
     verdict: str            # "tts" / "real" / "suspect"（三层判决）

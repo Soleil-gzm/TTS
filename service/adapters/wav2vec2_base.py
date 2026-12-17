@@ -60,15 +60,36 @@ class Wav2Vec2BaseAdapter(ModelAdapter):
             y[: len(wav)] = wav
             wav = y
 
+        if self.processor is None or self.model is None:
+            raise RuntimeError("模型尚未加载，请先调用 load()")
+
         inputs = self.processor(wav, sampling_rate=SR, return_tensors="pt", padding=True)
         inputs = {k: v.to(self.device) for k, v in inputs.items()}
         logits = self.model(**inputs).logits  # (1, 2)
         return logits[0].cpu().numpy()
 
-    def to_fake_prob(self, raw: np.ndarray) -> float:
+    def to_fake_prob(self, raw: np.ndarray | float) -> float:
         """raw shape=(2,) → softmax[fake_idx] ∈ [0,1]。"""
-        logits = torch.from_numpy(np.asarray(raw, dtype=np.float32))
+        logits = torch.from_numpy(np.asarray(raw, dtype=np.float32).reshape(-1))
+        if logits.numel() != 2:
+            raise ValueError(f"wav2vec2 需要恰好 2 个 logits，收到 {logits.numel()} 个")
         prob = torch.softmax(logits, dim=-1)[self.fake_idx].item()
         if self.polarity_flip:
             prob = 1.0 - prob
         return float(prob)
+
+    def predict(self, wav: np.ndarray) -> tuple[float, float]:
+        """override 基类：raw_score 直接取 fake 列 logit，不做两列均值。
+
+        基类默认对 shape=(2,) 的 logits 做 raw.mean()，对二分类模型没有物理意义。
+        这里明确取 fake_idx 那一列，让日志里的 raw_score = fake 列原始 logit。
+        """
+        wav = self._validate(wav)
+        raw = self.infer_raw(wav)  # shape=(2,)
+        fake_logit = float(raw[self.fake_idx])
+        fake_prob = self.to_fake_prob(raw)
+        return fake_logit, fake_prob
+
+    def decision_score(self, raw_score: float, fake_prob: float) -> float:
+        """Compare the configured threshold against fake probability, not logits."""
+        return fake_prob

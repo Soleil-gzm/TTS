@@ -43,13 +43,21 @@ class ModelAdapter(ABC):
         """极性归一化：raw → fake_prob ∈ [0,1]。极性反了就在这里翻转，永远不泄到上游。"""
         ...
 
+    def decision_score(self, raw_score: float, fake_prob: float) -> float:
+        """Return the score compared with ``threshold`` for the final decision.
+
+        By default, adapters whose threshold is calibrated in native-score space
+        use ``raw_score``. Adapters with a probability threshold can override this.
+        """
+        return raw_score
+
     def predict(self, wav: np.ndarray) -> tuple[float, float]:
         """统一入口：上游只调这个。
 
         Returns:
             (raw_score, fake_prob)
-            raw_score: 模型原始分数（wav2vec2=2列logits，ishiki=单logit）
-            fake_prob: 归一化到 [0,1] 的 fake 概率
+            raw_score: 原始输出压成的标量（ishiki=单 logit；wav2vec2 已 override 为 fake 列 logit）
+            fake_prob: 适配器计算的 fake 分数；是否校准为概率取决于模型实现
         """
         wav = self._validate(wav)
         raw = self.infer_raw(wav)

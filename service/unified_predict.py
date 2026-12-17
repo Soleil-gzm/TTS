@@ -6,6 +6,7 @@
   - 生产端点直接拿 InferenceResult 返回给调用方
   - 判决阈值来自 adapter.threshold（由 service_config.yaml 注入）
   - 三层判决：tts / real / suspect（中间地带转人工）
+
 """
 from dataclasses import dataclass
 
@@ -23,7 +24,6 @@ class InferenceResult:
     verdict: str          # "tts" / "real" / "suspect"（三层判决）
     model: str            # 当前用的哪个模型
     threshold: float      # 当前用的主阈值
-
 
 def predict(
     wav: np.ndarray,
@@ -44,7 +44,6 @@ def predict(
         InferenceResult(raw_score, fake_prob, is_fake, verdict, model_name, threshold)
     """
     raw_score, fake_prob = adapter.predict(wav)
-
     lo, hi = suspect_range
     if fake_prob >= hi:
         verdict, is_fake = "tts", True

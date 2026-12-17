@@ -16,7 +16,7 @@ API_URL = "http://172.16.10.198:61920/audio/download/batch"
 
 BASE_DIR = Path("dataset/load_val")
 SEED = 42
-PER_CATEGORY = 500  # 每类抽取条数
+PER_CATEGORY = 1000  # 每类抽取条数
 BATCH_SIZE = 50  # 接口单次最多下载 50 条
 
 # (样本 JSON 文件名, 输出 zip 命名前缀)
