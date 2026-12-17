@@ -18,15 +18,17 @@ model: wav2vec2
 # ---------------- 窗口与取数 ----------------
 window_sec: 4.0          # 从 start_sec 起截取的窗口长度（秒）
 limit: 500              # 每个类别最多跑多少条；null = 全量
-category: mix           # fake / real / mix（mix = fake+real 各取 limit 条）
+category: real          # fake / real / mix（mix = fake+real 各取 limit 条）
 warmup: 3               # 前 N 条白跑不进日志，消化 CUDA 首次开销
 
 # ---------------- 路径（一般不用改） ----------------
 dataset_root: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring
-manifest_fake: null     # null = <dataset_root>/manifest_fake_webrtcvad.jsonl
-manifest_real: null     # null = <dataset_root>/manifest_real_webrtcvad.jsonl
-logs_root: /home/zimeng/work/projects/TTS/logs/benchmark
+manifest_fake: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring/manifest_fake_webrtcvad.jsonl
+manifest_real: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring/manifest_real_webrtcvad.jsonl
+wav_dir_fake: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring/fake
+wav_dir_real: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring/real
+logs_root: /home/zimeng/work/projects/TTS/logs/benchmark_new
 project_root: /home/zimeng/work/projects/TTS   # git 信息采集用
 
 # ---------------- 备注（写入 run_meta.json） ----------------
-notes: ""
+notes: "修正 raw_score（fake 列 logit 直取，不再两列均值）+ decision_score 用 fake_prob 判定" 
