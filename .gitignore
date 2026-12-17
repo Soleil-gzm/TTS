@@ -14,6 +14,7 @@
 /tasks/*/val/
 /tasks/*/wav16k/
 /tasks/*/.cache/
+dataset/data_left_no_ring/
 
 # ----------------------------
 # Python

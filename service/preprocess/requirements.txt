@@ -1,0 +1,23 @@
+# tts-env 依赖清单（服务整个项目，service/ 也用这个环境）
+#
+# 环境创建：
+#   conda create -y -n tts-env python=3.10
+#   conda run -n tts-env pip install -r service/preprocess/requirements.txt
+#
+# torch 对齐项目已验证的稳定版（xtuner-env: 2.1.2+cu121，4090 实测可用），
+# 不追新，避免 service/ 推理环境漂移。
+
+# --- 数据处理 ---
+numpy>=1.24,<3
+
+# --- VAD 打标签（轻量方案 A） ---
+webrtcvad>=2.0.10
+# webrtcvad 依赖老 pkg_resources，需 setuptools<81
+setuptools<81
+
+# --- GPU 深度学习（service/ 推理 + VAD 方案 C silero 用） ---
+# 安装命令（单独走 CUDA 索引，不写在本文件里避免 pip 冲突）：
+#   conda run -n tts-env pip install torch==2.1.2 torchaudio==2.1.2 \
+#       --index-url https://download.pytorch.org/whl/cu121
+torch==2.1.2
+torchaudio==2.1.2
