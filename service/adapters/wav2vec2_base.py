@@ -4,15 +4,19 @@
 架构: wav2vec2 骨干（12层Transformer, 768维）+ 分类头
 输出: 2 列 logits → softmax，id2label = {0: fake, 1: real}
 极性: fake 列 = softmax(logits)[fake_idx]；若实测极性反了，在 to_fake_prob 里做 1 - prob
+
+输入窗口：官方要求固定 1 秒（max_length=16000, truncation + zero padding）。
+         训练时用 1 秒窗，推理时也必须喂 1 秒。
 """
 import numpy as np
 import torch
 from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
 
-from .base import ModelAdapter, SR, WIN
+from .base import ModelAdapter, SR
 
 MODEL_DIR = "/home/zimeng/work/projects/TTS/models/deepfake-audio-detector-wav2vec2"
 DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
+WIN_1SEC = 16000          # 官方固定 1 秒窗口
 
 
 class Wav2Vec2BaseAdapter(ModelAdapter):
@@ -43,7 +47,18 @@ class Wav2Vec2BaseAdapter(ModelAdapter):
 
     @torch.no_grad()
     def infer_raw(self, wav: np.ndarray) -> np.ndarray:
-        """返回 2 列 logits, shape=(2,)。"""
+        """返回 2 列 logits, shape=(2,)。
+
+        官方要求固定 1 秒窗口（16000）：超出截断，不足补零。
+        """
+        # 裁/补到 1 秒（16000 点），与官方训练时一致
+        if len(wav) > WIN_1SEC:
+            wav = wav[:WIN_1SEC]
+        elif len(wav) < WIN_1SEC:
+            y = np.zeros(WIN_1SEC, dtype=np.float32)
+            y[: len(wav)] = wav
+            wav = y
+
         inputs = self.processor(wav, sampling_rate=SR, return_tensors="pt", padding=True)
         inputs = {k: v.to(self.device) for k, v in inputs.items()}
         logits = self.model(**inputs).logits  # (1, 2)

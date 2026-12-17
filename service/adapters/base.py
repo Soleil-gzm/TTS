@@ -1,20 +1,22 @@
 """ModelAdapter 抽象基类：定义统一契约。
 
 统一契约（上游永远只看到这个）：
-    输入:  np.ndarray, shape=(64600,), float32, 16kHz 单声道   ← load_wav 已做好
+    输入:  np.ndarray, shape=(N,), float32, 16kHz 单声道   ← load_wav 已做好
     输出:  float, fake_prob ∈ [0, 1]，越高越像 TTS 合成
 
 每个适配器内部各管各的脏活：
     load()               # 各自的加载方式（HF from_pretrained vs ishiki create_predictor）
     infer_raw(wav)        # 各自的 forward，产出"原始分"（logit 或 2列logits）
     to_fake_prob(raw)     # 极性归一化：各自映射到统一的 fake_prob
+
+注意：WIN 不再是全局固定值。wav2vec2 官方用 1 秒窗（16000），
+      ishiki 内部自动处理任意长度。各适配器自己定输入长度。
 """
 from abc import ABC, abstractmethod
 
 import numpy as np
 
 SR = 16000          # 统一采样率
-WIN = 64600         # 4 秒窗 = 16000 * 4 + 600（wav2vec2 特征提取整除）
 
 
 class ModelAdapter(ABC):
@@ -46,16 +48,13 @@ class ModelAdapter(ABC):
 
     @staticmethod
     def _validate(wav: np.ndarray) -> np.ndarray:
-        """校验输入形状/类型，不匹配直接报错（不静默通过）。"""
+        """校验输入形状/类型，不匹配直接报错（不静默通过）。
+
+        不做强制裁剪/补零——长度由调用方（benchmark runner）决定，
+        各适配器内部决定如何处理不同长度。
+        """
         if wav.dtype != np.float32:
             raise TypeError(f"wav 必须是 float32，当前 {wav.dtype}")
         if wav.ndim != 1:
             raise ValueError(f"wav 必须是一维 (N,)，当前 shape={wav.shape}")
-        if len(wav) != WIN:
-            # 允许非 WIN 长度的输入，但要先裁剪/补零
-            if len(wav) > WIN:
-                return wav[:WIN]
-            y = np.zeros(WIN, dtype=np.float32)
-            y[: len(wav)] = wav
-            return y
         return wav

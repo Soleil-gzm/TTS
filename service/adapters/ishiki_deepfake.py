@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .base import ModelAdapter, WIN
+from .base import ModelAdapter
 
 ISHIKI_DIR = "/home/zimeng/work/projects/TTS/models/ishiki-deepfake-0.5"
 DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
@@ -69,7 +69,7 @@ class IshikiDeepfakeAdapter(ModelAdapter):
 
     @torch.no_grad()
     def infer_raw(self, wav: np.ndarray) -> float:
-        """输入单条 (WIN,) → 返回单 logit（float）。
+        """输入单条 (N,) → 返回单 logit（float）。
 
         create_predictor 的 predict 接受 batch（np.ndarray list 或 2D array），
         内部做 forward_crop_batch。这里包成 batch_size=1 调用。
