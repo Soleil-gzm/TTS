@@ -10,7 +10,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DATASET_ROOT = Path("/home/zimeng/work/projects/TTS/dataset/data_left_no_ring")
+# 默认数据集根目录；实际运行时由 load_all_samples 传入覆盖
+DEFAULT_DATASET_ROOT = Path("/home/zimeng/work/projects/TTS/dataset/data_left_no_ring")
 
 
 @dataclass
@@ -20,10 +21,11 @@ class BenchmarkSample:
     category: str          # "fake" / "real"（真值标签）
     start_sec: float      # 第一个语音段的起始时间
     duration_sec: float    # 文件总时长
+    dataset_root: Path = field(default=DEFAULT_DATASET_ROOT)
     wav_path: Path = field(init=False)
 
     def __post_init__(self):
-        self.wav_path = DATASET_ROOT / self.category / self.file_name
+        self.wav_path = self.dataset_root / self.category / self.file_name
 
     def validate(self, window_sec: float) -> str | None:
         """返回 warning 字符串，或 None 表示无异常。
@@ -48,8 +50,12 @@ class BenchmarkSample:
         return None
 
 
-def load_manifest(manifest_path: str | Path) -> list[BenchmarkSample]:
+def load_manifest(
+    manifest_path: str | Path,
+    dataset_root: Path | None = None,
+) -> list[BenchmarkSample]:
     """读一个 manifest jsonl 文件，返回样本列表。"""
+    dataset_root = dataset_root or DEFAULT_DATASET_ROOT
     samples = []
     with open(manifest_path, "r", encoding="utf-8") as f:
         for line in f:
@@ -66,6 +72,7 @@ def load_manifest(manifest_path: str | Path) -> list[BenchmarkSample]:
                 category=entry["category"],
                 start_sec=segments[0]["start_sec"],
                 duration_sec=entry["duration_sec"],
+                dataset_root=dataset_root,
             ))
     return samples
 
@@ -75,6 +82,7 @@ def load_all_samples(
     real_manifest: str | Path | None = None,
     category: str = "mix",
     limit: int | None = None,
+    dataset_root: str | Path | None = None,
 ) -> list[BenchmarkSample]:
     """加载 fake + real 两个 manifest，合成样本列表。
 
@@ -88,21 +96,23 @@ def load_all_samples(
             - "real":  只取 real，limit 条
             - "mix":   fake 取 limit 条 + real 取 limit 条 = 2*limit 条
         limit: 每个类别最多取多少条（None = 全部）
+        dataset_root: 数据集根目录（wav 文件的父目录）
 
     Returns:
         混合后的样本列表
     """
-    fake_manifest = fake_manifest or DATASET_ROOT / "manifest_fake_webrtcvad.jsonl"
-    real_manifest = real_manifest or DATASET_ROOT / "manifest_real_webrtcvad.jsonl"
+    dataset_root = Path(dataset_root) if dataset_root else DEFAULT_DATASET_ROOT
+    fake_manifest = fake_manifest or dataset_root / "manifest_fake_webrtcvad.jsonl"
+    real_manifest = real_manifest or dataset_root / "manifest_real_webrtcvad.jsonl"
 
     samples = []
     if category in ("fake", "mix"):
-        fake_samples = load_manifest(fake_manifest)
+        fake_samples = load_manifest(fake_manifest, dataset_root=dataset_root)
         if limit:
             fake_samples = fake_samples[:limit]
         samples.extend(fake_samples)
     if category in ("real", "mix"):
-        real_samples = load_manifest(real_manifest)
+        real_samples = load_manifest(real_manifest, dataset_root=dataset_root)
         if limit:
             real_samples = real_samples[:limit]
         samples.extend(real_samples)

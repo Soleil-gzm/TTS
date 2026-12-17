@@ -2,9 +2,19 @@
 
 用法：
     cd /home/zimeng/work/projects/TTS/service/benchmark
-    python runner.py --model wav2vec2 --window 4.0 --limit 500
-    python runner.py --model ishiki --window 4.0 --limit 500
-    python runner.py --model wav2vec2 --window 2.0 --limit 500 --warmup 3
+
+    # 用默认配置（configs/benchmark_config.yaml）跑
+    python runner.py
+
+    # 用另一份实验配置跑（把 yaml 里的参数全换掉）
+    python runner.py --config configs/benchmark_config.yaml
+
+    # CLI 临时覆盖（优先级高于 yaml，适合快速扫参）
+    python runner.py --window 2.0 --limit 200
+    python runner.py --model ishiki --warmup 5
+
+    # 只看解析后的生效配置，不跑
+    python runner.py --print-config
 
 每次运行的日志自动保存到 logs/benchmark/<timestamp>_<model>_win<window>/
 """
@@ -20,7 +30,8 @@ import numpy as np
 
 from audio_io import load_wav_segment_raw, preprocess
 from unified_predict import predict
-from benchmark.manifest_loader import load_all_samples, BenchmarkSample
+from benchmark.config_loader import BenchmarkConfig, load_config
+from benchmark.manifest_loader import load_all_samples
 from benchmark.log_writer import LogWriter
 
 
@@ -40,45 +51,43 @@ def get_adapter(model_name: str):
         raise ValueError(f"未知模型: {model_name}，可选: wav2vec2 / ishiki")
 
 
-def run_benchmark(
-    model_name: str,
-    window_sec: float,
-    limit: int | None = None,
-    category: str = "mix",
-    warmup: int = 3,
-    notes: str = "",
-):
+def run_benchmark(cfg: BenchmarkConfig):
     """执行一次完整的 benchmark 运行。"""
     # ---- 1. 加载模型 ----
-    print(f"加载模型: {model_name}")
-    adapter = get_adapter(model_name)
+    print(f"加载模型: {cfg.model}")
+    adapter = get_adapter(cfg.model)
     print(f"模型加载完成: {adapter.name}")
 
     # ---- 2. 加载样本 ----
-    samples = load_all_samples(category=category, limit=limit)
-    print(f"加载样本: {len(samples)} 条 (category={category}, limit={limit})")
+    samples = load_all_samples(
+        fake_manifest=cfg.manifest_fake,
+        real_manifest=cfg.manifest_real,
+        category=cfg.category,
+        limit=cfg.limit,
+        dataset_root=cfg.dataset_root,
+    )
+    print(f"加载样本: {len(samples)} 条 (category={cfg.category}, limit={cfg.limit})")
 
     # ---- 3. 创建日志写入器 ----
     log_writer = LogWriter(
         model_name=adapter.name,
-        window_sec=window_sec,
+        window_sec=cfg.window_sec,
         model_dir=getattr(adapter, "model_dir", ""),
         device=getattr(adapter, "device", "unknown"),
         threshold=adapter.threshold,
-        manifest_paths=[
-            "dataset/data_left_no_ring/manifest_fake_webrtcvad.jsonl",
-            "dataset/data_left_no_ring/manifest_real_webrtcvad.jsonl",
-        ],
-        notes=notes,
+        manifest_paths=[str(cfg.manifest_fake), str(cfg.manifest_real)],
+        notes=cfg.notes,
+        logs_root=cfg.logs_root,
+        project_root=cfg.project_root,
     )
 
     # ---- 4. warmup：跑 N 条消化 GPU 首次开销，不进日志 ----
     # 逻辑：先白跑前 warmup 条（消化 CUDA 首次开销），然后全部样本从头正式跑一遍
-    if warmup > 0 and len(samples) > warmup:
-        print(f"warmup: 白跑前 {warmup} 条（不进日志，消化 GPU 首次开销）...")
-        for s in samples[:warmup]:
+    if cfg.warmup > 0 and len(samples) > cfg.warmup:
+        print(f"warmup: 白跑前 {cfg.warmup} 条（不进日志，消化 GPU 首次开销）...")
+        for s in samples[:cfg.warmup]:
             try:
-                raw, sr, _ = load_wav_segment_raw(s.wav_path, s.start_sec, window_sec)
+                raw, sr, _ = load_wav_segment_raw(s.wav_path, s.start_sec, cfg.window_sec)
                 wav = preprocess(raw, sr)
                 predict(wav, adapter)
             except Exception as e:
@@ -92,12 +101,12 @@ def run_benchmark(
     for idx, s in enumerate(samples):
         try:
             # 边界检查（不静默通过）
-            warning = s.validate(window_sec)
+            warning = s.validate(cfg.window_sec)
 
             # 阶段1：加载（读文件 + seek）
             t0 = time.perf_counter()
             raw, sr, actual_window_sec = load_wav_segment_raw(
-                s.wav_path, s.start_sec, window_sec)
+                s.wav_path, s.start_sec, cfg.window_sec)
             t1 = time.perf_counter()
 
             # 阶段2：预处理（立体声→单声道、重采样、DC去除）
@@ -114,7 +123,7 @@ def run_benchmark(
                 "file_name": s.file_name,
                 "gt_label": s.category,
                 "start_sec": s.start_sec,
-                "requested_window_sec": window_sec,
+                "requested_window_sec": cfg.window_sec,
                 "actual_window_sec": round(actual_window_sec, 3),
                 "t_load_ms": round((t1 - t0) * 1000, 2),
                 "t_preprocess_ms": round((t2 - t1) * 1000, 2),
@@ -161,30 +170,54 @@ def run_benchmark(
 
 def main():
     parser = argparse.ArgumentParser(description="TTS fake detection benchmark")
-    parser.add_argument("--model", required=True,
-                        choices=["wav2vec2", "ishiki"],
-                        help="选择推理模型")
-    parser.add_argument("--window", type=float, default=4.0,
-                        help="窗口长度（秒），从 manifest 的 start_sec 开始截取")
+    parser.add_argument("--config", type=str, default=None,
+                        help="yaml 配置路径；默认用 configs/benchmark_config.yaml")
+    parser.add_argument("--model", choices=["wav2vec2", "ishiki"], default=None,
+                        help="覆盖 yaml 里的 model")
+    parser.add_argument("--window", type=float, default=None,
+                        help="覆盖 yaml 里的 window_sec（秒）")
     parser.add_argument("--limit", type=int, default=None,
-                        help="每个类别最多跑多少条（None=全部）")
-    parser.add_argument("--category", type=str, default="mix",
-                        choices=["fake", "real", "mix"],
-                        help="fake=只取fake, real=只取real, mix=fake+real各取limit条")
-    parser.add_argument("--warmup", type=int, default=3,
-                        help="GPU warmup条数（前N条白跑不进日志，消化CUDA首次开销）")
-    parser.add_argument("--notes", type=str, default="",
-                        help="备注，会写入 run_meta.json")
+                        help="覆盖 yaml 里的 limit（每类别条数）")
+    parser.add_argument("--category", choices=["fake", "real", "mix"], default=None,
+                        help="覆盖 yaml 里的 category")
+    parser.add_argument("--warmup", type=int, default=None,
+                        help="覆盖 yaml 里的 warmup")
+    parser.add_argument("--notes", type=str, default=None,
+                        help="覆盖 yaml 里的 notes")
+    parser.add_argument("--print-config", action="store_true",
+                        help="只打印解析后的生效配置，不运行 benchmark")
     args = parser.parse_args()
 
-    run_benchmark(
-        model_name=args.model,
-        window_sec=args.window,
-        limit=args.limit,
-        category=args.category,
-        warmup=args.warmup,
-        notes=args.notes,
-    )
+    cli_overrides = {
+        "model": args.model,
+        "window_sec": args.window,
+        "limit": args.limit,
+        "category": args.category,
+        "warmup": args.warmup,
+        "notes": args.notes,
+    }
+
+    cfg = load_config(config_path=args.config, cli_overrides=cli_overrides)
+
+    if args.print_config:
+        import json
+        print("=== 生效配置 ===")
+        print(json.dumps({
+            "model": cfg.model,
+            "window_sec": cfg.window_sec,
+            "limit": cfg.limit,
+            "category": cfg.category,
+            "warmup": cfg.warmup,
+            "notes": cfg.notes,
+            "dataset_root": str(cfg.dataset_root),
+            "manifest_fake": str(cfg.manifest_fake),
+            "manifest_real": str(cfg.manifest_real),
+            "logs_root": str(cfg.logs_root),
+            "project_root": str(cfg.project_root),
+        }, ensure_ascii=False, indent=2))
+        return
+
+    run_benchmark(cfg)
 
 
 if __name__ == "__main__":

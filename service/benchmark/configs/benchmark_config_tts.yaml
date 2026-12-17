@@ -1,0 +1,35 @@
+# =============================================================================
+# fake_tts 数据集 benchmark 配置（先跑 ishiki）
+#
+# 【前置步骤】（先跑预处理生成 manifest）
+#   cd /home/zimeng/work/projects/TTS/service/preprocess
+#   python 00_mp3_to_wav.py                                  # mp3 -> wav
+#   python 03_label_speech.py --config pipeline_config_tts.yaml --run   # 打标签
+#
+# 【日常运行】（激活环境后）
+#   cd /home/zimeng/work/projects/TTS/service/benchmark
+#   python runner.py --config configs/benchmark_config_tts.yaml
+#
+# 【只看配置不跑】
+#   python runner.py --config configs/benchmark_config_tts.yaml --print-config
+# =============================================================================
+
+# ---------------- 模型选择 ----------------
+# 可选: wav2vec2 / ishiki
+model: ishiki
+
+# ---------------- 窗口与取数 ----------------
+window_sec: 4.0          # 从 start_sec 起截取的窗口长度（秒）
+limit: null              # 每个类别最多跑多少条；null = 全量（100 条 fake）
+category: fake           # fake / real / mix（本次先只跑 fake 类）
+warmup: 3                # 前 N 条白跑不进日志，消化 CUDA 首次开销
+
+# ---------------- 路径（指向 fake_tts 数据集） ----------------
+dataset_root: /home/zimeng/work/projects/TTS/dataset/fake_tts
+manifest_fake: /home/zimeng/work/projects/TTS/dataset/fake_tts/manifest_fake_webrtcvad.jsonl
+manifest_real: null     # 本次只跑 fake，不需要 real manifest
+logs_root: /home/zimeng/work/projects/TTS/logs/benchmark
+project_root: /home/zimeng/work/projects/TTS   # git 信息采集用
+
+# ---------------- 备注（写入 run_meta.json） ----------------
+notes: "fake_tts 数据集 100 条 TTS，先用 ishiki 单跑 fake 类"

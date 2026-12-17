@@ -14,15 +14,16 @@ from pathlib import Path
 
 import numpy as np
 
-LOGS_ROOT = Path("/home/zimeng/work/projects/TTS/logs/benchmark")
+DEFAULT_LOGS_ROOT = Path("/home/zimeng/work/projects/TTS/logs/benchmark")
+DEFAULT_PROJECT_ROOT = Path("/home/zimeng/work/projects/TTS")
 
 
-def _git_hash() -> str:
+def _git_hash(project_root: Path) -> str:
     """获取当前 git commit hash，失败返回 unknown。"""
     try:
         out = subprocess.check_output(
             ["git", "rev-parse", "HEAD"],
-            cwd="/home/zimeng/work/projects/TTS",
+            cwd=str(project_root),
             stderr=subprocess.DEVNULL,
         ).decode().strip()
         return out[:7]
@@ -30,12 +31,12 @@ def _git_hash() -> str:
         return "unknown"
 
 
-def _git_dirty() -> bool:
+def _git_dirty(project_root: Path) -> bool:
     """检查工作区是否有未提交的改动。"""
     try:
         out = subprocess.check_output(
             ["git", "status", "--porcelain"],
-            cwd="/home/zimeng/work/projects/TTS",
+            cwd=str(project_root),
             stderr=subprocess.DEVNULL,
         ).decode().strip()
         return bool(out)
@@ -49,11 +50,15 @@ class LogWriter:
     def __init__(self, model_name: str, window_sec: float,
                  model_dir: str, device: str,
                  threshold: float,
-                 manifest_paths: list[str], notes: str = ""):
+                 manifest_paths: list[str], notes: str = "",
+                 logs_root: Path | None = None,
+                 project_root: Path | None = None):
+        logs_root = logs_root or DEFAULT_LOGS_ROOT
+        project_root = project_root or DEFAULT_PROJECT_ROOT
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         win_str = f"{window_sec:.1f}".replace(".", "_")
         self.run_id = f"{ts}_{model_name}_win{win_str}"
-        self.run_dir = LOGS_ROOT / self.run_id
+        self.run_dir = logs_root / self.run_id
         self.run_dir.mkdir(parents=True, exist_ok=True)
 
         self.run_meta = {
@@ -66,8 +71,8 @@ class LogWriter:
             "window_sec": window_sec,
             "manifest_paths": manifest_paths,
             "notes": notes,
-            "git_hash": _git_hash(),
-            "git_dirty": _git_dirty(),
+            "git_hash": _git_hash(project_root),
+            "git_dirty": _git_dirty(project_root),
             "platform": platform.platform(),
             "python": platform.python_version(),
         }

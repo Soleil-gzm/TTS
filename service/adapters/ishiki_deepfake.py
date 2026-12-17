@@ -39,7 +39,7 @@ class IshikiDeepfakeAdapter(ModelAdapter):
     """
 
     name = "ishiki-318M"
-    threshold = 10.0          # 实测 logit 值域 1~19，先用 6.0 占位，跑一批后校准
+    threshold = 6.0          # 实测 logit 值域 1~19，先用 6.0 占位，跑一批后校准
 
     def __init__(self, model_dir: str = ISHIKI_DIR, device: str = DEVICE, variant: str = "318M"):
         self.model_dir = model_dir

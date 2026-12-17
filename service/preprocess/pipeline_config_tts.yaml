@@ -1,0 +1,63 @@
+# =============================================================================
+# fake_tts 数据集预处理配置（专为 benchmark 跑 TTS fake 样本）
+#
+# 【环境准备】（只需一次）
+#   conda activate tts-env
+#   pip install pyyaml numpy webrtcvad "setuptools<81" soundfile scipy
+#   pip install torch==2.1.2 torchaudio==2.1.2 --index-url https://download.pytorch.org/whl/cu121
+#
+# 【运行步骤】（激活环境后，在本目录下依次跑）
+#   cd /home/zimeng/work/projects/TTS/service/preprocess
+#
+#   # 第 0 步：mp3 -> wav（8k 单声道 16bit PCM），输出到 fake_tts/fake/
+#   python 00_mp3_to_wav.py
+#
+#   # 第 1 步：拆声道（本数据集已是单声道 mp3，跳过）
+#   # 第 2 步：去响铃（TTS 录音无响铃，跳过）
+#
+#   # 第 3 步：打标签，生成 manifest_fake_silero.jsonl
+#   python 03_label_speech.py --config pipeline_config_tts.yaml --run
+#
+# 【输出】
+#   dataset/fake_tts/fake/tts_*.wav              # 转换后的 wav
+#   dataset/fake_tts/manifest_fake_silero.jsonl   # benchmark 用的 manifest
+# =============================================================================
+
+
+# ---------------- 01 拆声道：本数据集不适用，跳过 ----------------
+step_01_split:
+  enabled: false
+  raw_root: /home/zimeng/work/projects/TTS/dataset/fake_tts
+  out_root: /home/zimeng/work/projects/TTS/dataset/fake_tts/split
+  category_map: {}
+
+
+# ---------------- 02 去响铃：TTS 录音无响铃，跳过 ----------------
+step_02_no_ring:
+  enabled: false
+  raw_root: /home/zimeng/work/projects/TTS/dataset/fake_tts
+  out_root: /home/zimeng/work/projects/TTS/dataset/fake_tts
+  real_json: ""
+  fake_json: ""
+
+
+# ---------------- 03 打标签：为 fake_tts 生成 manifest ----------------
+step_03_label:
+  enabled: true
+  data_root: /home/zimeng/work/projects/TTS/dataset/fake_tts
+  out_dir: /home/zimeng/work/projects/TTS/dataset/fake_tts
+  methods:
+    - webrtcvad
+  compare: false
+  compare_n: 5
+  categories:
+    - fake
+  vad:
+    webrtcvad:
+      aggressiveness: 2
+      frame_ms: 30
+    silero:
+      threshold: 0.5
+    min_seg_ms: 200
+    min_silence_merge_ms: 300
+    pad_ms: 40

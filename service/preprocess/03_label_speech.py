@@ -22,15 +22,16 @@ from pathlib import Path
 
 import numpy as np
 
-CONFIG_PATH = Path(__file__).parent / "pipeline_config.yaml"
+DEFAULT_CONFIG_PATH = Path(__file__).parent / "pipeline_config.yaml"
 
 EXPECT_SR = 8000
 EXPECT_CH = 1
 
 
-def load_cfg(step: str) -> dict:
+def load_cfg(step: str, config_path: Path | None = None) -> dict:
     import yaml
-    return yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))[step]
+    path = config_path or DEFAULT_CONFIG_PATH
+    return yaml.safe_load(path.read_text(encoding="utf-8"))[step]
 
 
 # ---------------- wav 读取 ----------------
@@ -213,12 +214,16 @@ def run(cfg, force_compare=False):
 
 def main():
     ap = argparse.ArgumentParser(description="03_label：打有效语音段标签")
+    ap.add_argument("--config", type=str, default=None,
+                    help="指定 yaml 配置路径；默认 pipeline_config.yaml")
     ap.add_argument("--run", action="store_true", help="无视 enabled 开关强制跑")
     ap.add_argument("--print-config", action="store_true", help="只打印配置不跑")
     ap.add_argument("--compare", action="store_true", help="覆盖配置，跑 A/C 对比")
     args = ap.parse_args()
 
-    cfg = load_cfg("step_03_label")
+    config_path = Path(args.config) if args.config else None
+    cfg = load_cfg("step_03_label", config_path=config_path)
+    print(f"配置文件: {config_path or DEFAULT_CONFIG_PATH}")
     print("配置:", json.dumps(cfg, ensure_ascii=False, indent=2))
     if args.print_config:
         return
