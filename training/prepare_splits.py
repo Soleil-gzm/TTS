@@ -1,130 +1,123 @@
-"""数据集划分脚本：按"文件"分组切 train / val / test，杜绝数据泄漏。
+"""数据集划分脚本：基于 manifest jsonl，按"文件"哈希切 train / val / test。
 
-为什么按文件切而不是按窗口切：
-  同一条 TTS 音频的多个窗口如果一半在训练、一半在测试，
-  模型会记住"这条音频的声学指纹"，测试准确率虚高、上线翻车。
-  所以：切分单位 = 原始音频文件，窗口是训练时再切的。
+为什么基于 manifest 而不是直接扫 wav 目录：
+  1. manifest 里已经有 VAD 标注的有效语音段（segments[0].start_sec），
+     切分后训练/评估时可以直接从有效语音起点开始滑窗，避免切到静音/彩铃。
+  2. 切分单位 = manifest 里的 file_name（而非窗口），同一条音频永远落在同一 split，
+     杜绝数据泄漏。
 
-目录约定（输入）：
-  <root>/
-    fake/   *.wav     # TTS 合成语音
-    real/   *.wav     # 真人语音
+输入（你现有管线产出的 manifest）：
+  manifest_fake.jsonl   每行: {"file_name": "x.wav", "category": "fake", "duration_sec": 5.2, "segments": [...]}
+  manifest_real.jsonl   同上，category=real
 
-输出（默认写到 <root>/splits/）：
-  splits/
-    train/  fake/*.wav  real/*.wav     # 70% 文件
-    val/    fake/*.wav  real/*.wav      # 15% 文件
-    test/   fake/*.wav  real/*.wav      # 15% 文件
-    manifest.json                        # 划分记录（哪些文件去了哪个 split）
+输出（默认写到 <out_dir>/）：
+  train.jsonl   # 合并 fake + real，按 70% 切出的文件
+  val.jsonl     # 15%
+  test.jsonl    # 15%
+  manifest_split.json  # 切分记录（哪些文件去了哪个 split，方便复现）
 
 用法：
-  python prepare_splits.py --root /path/to/dataset
-  python prepare_splits.py --root /path/to/dataset --train 0.7 --val 0.15 --test 0.15
-  python prepare_splits.py --root /path/to/dataset --seed 42 --copy   # 默认硬链接
+  python prepare_splits.py \
+      --fake_manifest  ../dataset/tts/manifest_fake_webrtcvad.jsonl \
+      --real_manifest  ../dataset/tts/manifest_real_webrtcvad.jsonl \
+      --out_dir       ../dataset/tts_splits
 """
 import argparse
 import hashlib
 import json
-import random
-import shutil
 from pathlib import Path
 
-AUDIO_EXTS = {".wav", ".mp3", ".flac", ".m4a", ".ogg"}
 
-
-def _list_audio(folder: Path) -> list[Path]:
-    return sorted([p for p in folder.iterdir() if p.suffix.lower() in AUDIO_EXTS])
-
-
-def _hash_seed(name: str) -> int:
-    """用文件名稳定打散（不依赖随机库），保证同一文件每次分到同一 split。"""
+def _file_hash(name: str) -> int:
+    """用文件名稳定打散（与目录遍历顺序无关），保证同一文件每次分到同一 split。"""
     return int(hashlib.md5(name.encode()).hexdigest()[:8], 16)
 
 
-def split_files(files: list[Path], train_r: float, val_r: float):
-    """按文件哈希稳定切分，不依赖全局随机种子（可复现）。"""
+def load_manifest(path: str) -> list[dict]:
+    rows = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            entry = json.loads(line)
+            # 跳过没有有效语音段的（VAD 没切出人声的文件）
+            if not entry.get("segments"):
+                continue
+            rows.append(entry)
+    return rows
+
+
+def split_rows(rows: list[dict], train_r: float, val_r: float) -> tuple[list, list, list]:
+    """按 file_name 哈希切分，可复现、不依赖随机种子。"""
     train, val, test = [], [], []
-    for f in files:
-        # 用文件内容哈希的前 8 位决定归属，与目录遍历顺序无关
-        h = _hash_seed(f.name)
-        r = (h % 10000) / 10000.0  # [0, 1)
-        if r < train_r:
-            train.append(f)
-        elif r < train_r + val_r:
-            val.append(f)
+    for r in rows:
+        h = _file_hash(r["file_name"])
+        r_val = (h % 10000) / 10000.0
+        if r_val < train_r:
+            train.append(r)
+        elif r_val < train_r + val_r:
+            val.append(r)
         else:
-            test.append(f)
+            test.append(r)
     return train, val, test
+
+
+def write_jsonl(rows: list[dict], path: Path) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root", required=True, help="数据集根目录（含 fake/ real/ 子目录）")
-    ap.add_argument("--out", default=None, help="输出目录，默认 <root>/splits")
+    ap.add_argument("--fake_manifest", required=True, help="fake 类 manifest jsonl")
+    ap.add_argument("--real_manifest", required=True, help="real 类 manifest jsonl")
+    ap.add_argument("--out_dir", required=True, help="输出目录（train/val/test jsonl 写到这里）")
     ap.add_argument("--train", type=float, default=0.7)
     ap.add_argument("--val", type=float, default=0.15)
     ap.add_argument("--test", type=float, default=0.15)
-    ap.add_argument("--copy", action="store_true",
-                    help="默认硬链接（不占空间）；加 --copy 则复制文件")
     args = ap.parse_args()
-
-    root = Path(args.root)
-    out = Path(args.out) if args.out else root / "splits"
-
-    # ---- 校验目录 ----
-    fake_dir, real_dir = root / "fake", root / "real"
-    if not fake_dir.is_dir() or not real_dir.is_dir():
-        raise FileNotFoundError(f"需要 {fake_dir} 和 {real_dir} 两个子目录")
-
-    fake_files = _list_audio(fake_dir)
-    real_files = _list_audio(real_dir)
-    print(f"发现: fake={len(fake_files)} 条, real={len(real_files)} 条")
 
     if abs(args.train + args.val + args.test - 1.0) > 1e-6:
         raise ValueError(f"train+val+test 必须等于 1.0，当前 {args.train + args.val + args.test}")
 
-    # ---- 按文件分组切分 ----
-    fake_split = split_files(fake_files, args.train, args.val)
-    real_split = split_files(real_files, args.train, args.val)
+    fake_rows = load_manifest(args.fake_manifest)
+    real_rows = load_manifest(args.real_manifest)
+    print(f"读入: fake={len(fake_rows)} 条, real={len(real_rows)} 条（已剔除无 VAD 段的）")
 
-    # ---- 落盘 ----
-    manifest = {"ratios": {"train": args.train, "val": args.val, "test": args.test},
-                "fake": {}, "real": {}}
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     split_names = ["train", "val", "test"]
 
-    for label, files_split in [("fake", fake_split), ("real", real_split)]:
-        for split_name, files in zip(split_names, files_split):
-            dst_dir = out / split_name / label
-            dst_dir.mkdir(parents=True, exist_ok=True)
-            manifest[label][split_name] = [f.name for f in files]
+    # ---- 分别对 fake / real 切分（保持类别比例）----
+    fake_splits = split_rows(fake_rows, args.train, args.val)
+    real_splits = split_rows(real_rows, args.train, args.val)
 
-            for src in files:
-                dst = dst_dir / src.name
-                if dst.exists():
-                    continue
-                try:
-                    if args.copy:
-                        shutil.copy2(src, dst)
-                    else:
-                        # 硬链接：同一文件不占双倍空间，删除一边不影响另一边
-                        dst.hardlink_to(src)
-                except OSError:
-                    # 跨盘无法硬链接时自动退回复制
-                    shutil.copy2(src, dst)
+    manifest_record = {"ratios": {"train": args.train, "val": args.val, "test": args.test},
+                       "fake": {}, "real": {}}
+    for split_idx, split_name in enumerate(split_names):
+        manifest_record["fake"][split_name] = [r["file_name"] for r in fake_splits[split_idx]]
+        manifest_record["real"][split_name] = [r["file_name"] for r in real_splits[split_idx]]
 
-    # ---- 打印结果 ----
-    print(f"\n划分结果（单位：原始音频文件）:")
-    print(f"  {'':8} {'train':>8} {'val':>8} {'test':>8}")
-    for label in ("fake", "real"):
-        counts = [len(manifest[label][s]) for s in split_names]
-        print(f"  {label:8} {counts[0]:>8} {counts[1]:>8} {counts[2]:>8}")
+    # ---- 合并 fake + real，写出最终 split jsonl ----
+    print(f"\n切分结果（单位：原始音频文件）:")
+    print(f"  {'':8} {'fake':>8} {'real':>8} {'合计':>8}")
 
-    with open(out / "manifest.json", "w", encoding="utf-8") as f:
-        json.dump(manifest, f, ensure_ascii=False, indent=2)
+    for split_idx, split_name in enumerate(split_names):
+        merged = fake_splits[split_idx] + real_splits[split_idx]
+        write_jsonl(merged, out_dir / f"{split_name}.jsonl")
+        f_cnt = len(fake_splits[split_idx])
+        r_cnt = len(real_splits[split_idx])
+        print(f"  {split_name:8} {f_cnt:>8} {r_cnt:>8} {len(merged):>8}")
 
-    print(f"\n输出目录: {out}")
-    print(f"划分记录: {out / 'manifest.json'}")
-    print(f"\n下一步: 训练脚本用 --train_dir {out}/train --test_dir {out}/val")
+    with open(out_dir / "manifest_split.json", "w", encoding="utf-8") as f:
+        json.dump(manifest_record, f, ensure_ascii=False, indent=2)
+
+    print(f"\n输出目录: {out_dir}")
+    print(f"  train.jsonl  val.jsonl  test.jsonl")
+    print(f"  manifest_split.json（切分记录，方便复现）")
 
 
 if __name__ == "__main__":
