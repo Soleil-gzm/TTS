@@ -11,9 +11,9 @@
   manifest_real.jsonl   同上，category=real
 
 输出（默认写到 <out_dir>/）：
-  train.jsonl   # 合并 fake + real，按 70% 切出的文件
-  val.jsonl     # 15%
-  test.jsonl    # 15%
+  train_fake.jsonl  train_real.jsonl   # 70% 切出的文件（按类别分开，runner 直接读）
+  val_fake.jsonl    val_real.jsonl     # 15%
+  test_fake.jsonl   test_real.jsonl    # 15%
   manifest_split.json  # 切分记录（哪些文件去了哪个 split，方便复现）
 
 用法：
@@ -101,22 +101,25 @@ def main():
         manifest_record["fake"][split_name] = [r["file_name"] for r in fake_splits[split_idx]]
         manifest_record["real"][split_name] = [r["file_name"] for r in real_splits[split_idx]]
 
-    # ---- 合并 fake + real，写出最终 split jsonl ----
+    # ---- 按类别分别写出 jsonl（runner 直接读，不用再拆）----
     print(f"\n切分结果（单位：原始音频文件）:")
-    print(f"  {'':8} {'fake':>8} {'real':>8} {'合计':>8}")
+    print(f"  {'':12} {'train':>8} {'val':>8} {'test':>8}")
 
-    for split_idx, split_name in enumerate(split_names):
-        merged = fake_splits[split_idx] + real_splits[split_idx]
-        write_jsonl(merged, out_dir / f"{split_name}.jsonl")
-        f_cnt = len(fake_splits[split_idx])
-        r_cnt = len(real_splits[split_idx])
-        print(f"  {split_name:8} {f_cnt:>8} {r_cnt:>8} {len(merged):>8}")
+    for label, splits in [("fake", fake_splits), ("real", real_splits)]:
+        counts = []
+        for split_idx, split_name in enumerate(split_names):
+            rows = splits[split_idx]
+            write_jsonl(rows, out_dir / f"{split_name}_{label}.jsonl")
+            counts.append(len(rows))
+        print(f"  {label:12} {counts[0]:>8} {counts[1]:>8} {counts[2]:>8}")
 
     with open(out_dir / "manifest_split.json", "w", encoding="utf-8") as f:
         json.dump(manifest_record, f, ensure_ascii=False, indent=2)
 
     print(f"\n输出目录: {out_dir}")
-    print(f"  train.jsonl  val.jsonl  test.jsonl")
+    print(f"  train_fake.jsonl  train_real.jsonl")
+    print(f"  val_fake.jsonl    val_real.jsonl")
+    print(f"  test_fake.jsonl   test_real.jsonl")
     print(f"  manifest_split.json（切分记录，方便复现）")
 
 

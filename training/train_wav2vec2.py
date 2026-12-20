@@ -63,66 +63,71 @@ def load_jsonl(path: str) -> list[dict]:
 
 
 def build_windows_from_manifest(
-    jsonl_path: str,
+    jsonl_paths: dict[str, str],   # {"fake": "train_fake.jsonl", "real": "train_real.jsonl"}
     wav_dir_by_category: dict[str, str],   # {"fake": "/path/to/fake_tts", "real": "..."}
     win: int = WIN,
     hop: int = HOP,
 ) -> list[dict]:
-    """从 manifest jsonl 读样本 → 从 VAD 有效语音起点滑窗切片 → 打标签。
+    """从多个 manifest jsonl 读样本 → 对每条音频的**所有 VAD 段**滑窗切片 → 打标签。
+
+    关键：一条通话可能有多段有效语音（segments 有多个元素），
+    每段都从自己的起点开始切 1 秒窗，不只是 segments[0]。
 
     输出: [{"input_array": np.ndarray(16000,), "label": int}, ...]
     """
-    rows = load_jsonl(jsonl_path)
     windows = []
     skipped = 0
 
-    for entry in rows:
-        category = entry["category"]
-        if category not in LABEL2ID:
-            skipped += 1
-            continue
+    for category, jsonl_path in jsonl_paths.items():
         label_id = LABEL2ID[category]
-
         wav_dir = Path(wav_dir_by_category[category])
-        wav_path = wav_dir / entry["file_name"]
-        if not wav_path.exists():
-            print(f"  [skip] 文件不存在: {wav_path}")
-            skipped += 1
-            continue
+        rows = load_jsonl(jsonl_path)
 
-        try:
-            wav, _ = librosa.load(str(wav_path), sr=SR, mono=True)
-        except Exception as e:
-            print(f"  [skip] {wav_path.name}: {e}")
-            skipped += 1
-            continue
+        for entry in rows:
+            wav_path = wav_dir / entry["file_name"]
+            if not wav_path.exists():
+                print(f"  [skip] 文件不存在: {wav_path}")
+                skipped += 1
+                continue
 
-        wav = wav.astype(np.float32)
+            try:
+                wav, _ = librosa.load(str(wav_path), sr=SR, mono=True)
+            except Exception as e:
+                print(f"  [skip] {wav_path.name}: {e}")
+                skipped += 1
+                continue
 
-        # 关键：从 VAD 有效语音段起点开始切，不从 0 秒切
-        start_sec = entry["segments"][0]["start_sec"]
-        start_sample = int(start_sec * SR)
-        speech = wav[start_sample:]   # 有效语音段开始的部分
+            wav = wav.astype(np.float32)
 
-        # 短于 1 秒：直接补零成一个窗口
-        if len(speech) < win:
-            chunk = np.zeros(win, dtype=np.float32)
-            chunk[: len(speech)] = speech
-            windows.append({"input_array": chunk, "label": label_id})
-            continue
+            # ---- 遍历所有有效语音段，每段独立滑窗 ----
+            for seg in entry.get("segments", []):
+                start_sample = int(seg["start_sec"] * SR)
+                end_sample = int(seg["end_sec"] * SR) if "end_sec" in seg else len(wav)
+                speech = wav[start_sample:end_sample]
 
-        # 长于 1 秒：从有效语音起点开始滑窗
-        for s in range(0, len(speech) - win + 1, hop):
-            windows.append({"input_array": speech[s:s + win], "label": label_id})
+                # 短于 1 秒：补零成一个窗口
+                if len(speech) < win:
+                    chunk = np.zeros(win, dtype=np.float32)
+                    chunk[: len(speech)] = speech
+                    windows.append({"input_array": chunk, "label": label_id})
+                    continue
 
-    print(f"  {jsonl_path}: {len(rows)} 条文件 → {len(windows)} 个窗口 (skipped={skipped})")
+                # 长于 1 秒：从有效语音起点开始滑窗
+                for s in range(0, len(speech) - win + 1, hop):
+                    windows.append({"input_array": speech[s:s + win], "label": label_id})
+
+        print(f"  {category}: {jsonl_path} → 累计 {len(windows)} 窗口")
+
+    print(f"  合计 {len(windows)} 个窗口 (skipped={skipped})")
     return windows
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--train_jsonl", required=True, help="prepare_splits.py 产出的 train.jsonl")
-    ap.add_argument("--val_jsonl", required=True, help="prepare_splits.py 产出的 val.jsonl")
+    ap.add_argument("--train_fake_jsonl", required=True, help="prepare_splits.py 产出的 train_fake.jsonl")
+    ap.add_argument("--train_real_jsonl", required=True, help="prepare_splits.py 产出的 train_real.jsonl")
+    ap.add_argument("--val_fake_jsonl", required=True, help="prepare_splits.py 产出的 val_fake.jsonl")
+    ap.add_argument("--val_real_jsonl", required=True, help="prepare_splits.py 产出的 val_real.jsonl")
     ap.add_argument("--wav_dir_fake", required=True, help="fake 类原始 wav 目录")
     ap.add_argument("--wav_dir_real", required=True, help="real 类原始 wav 目录")
     ap.add_argument("--base_model", default="../models/deepfake-audio-detector-wav2vec2")
@@ -136,15 +141,17 @@ def main():
     args = ap.parse_args()
 
     wav_dir_by_category = {"fake": args.wav_dir_fake, "real": args.wav_dir_real}
+    train_jsonls = {"fake": args.train_fake_jsonl, "real": args.train_real_jsonl}
+    val_jsonls = {"fake": args.val_fake_jsonl, "real": args.val_real_jsonl}
 
     # ---- 1. 加载特征提取器（与原模型一致）----
     extractor = AutoFeatureExtractor.from_pretrained(args.base_model)
 
     # ---- 2. 构建窗口数据集 ----
-    print("构建训练窗口（从 VAD 有效语音起点滑窗）...")
-    train_rows = build_windows_from_manifest(args.train_jsonl, wav_dir_by_category)
+    print("构建训练窗口（遍历所有 VAD 段滑窗）...")
+    train_rows = build_windows_from_manifest(train_jsonls, wav_dir_by_category)
     print("构建验证窗口...")
-    val_rows = build_windows_from_manifest(args.val_jsonl, wav_dir_by_category)
+    val_rows = build_windows_from_manifest(val_jsonls, wav_dir_by_category)
 
     train_ds = Dataset.from_list(train_rows)
     val_ds = Dataset.from_list(val_rows)
