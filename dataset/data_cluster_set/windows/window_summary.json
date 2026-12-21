@@ -1,0 +1,24 @@
+{
+  "train": {
+    "wavs": 801,
+    "windows": 7369,
+    "avg_windows_per_wav": 9.2
+  },
+  "val": {
+    "wavs": 101,
+    "windows": 859,
+    "avg_windows_per_wav": 8.5
+  },
+  "test": {
+    "wavs": 98,
+    "windows": 808,
+    "avg_windows_per_wav": 8.24
+  },
+  "config": {
+    "window_sec": 1.0,
+    "train_hop_sec": 0.5,
+    "eval_hop_sec": 1.0,
+    "min_speech_ratio": 0.5,
+    "max_windows_per_wav": 10
+  }
+}
