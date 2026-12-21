@@ -19,7 +19,7 @@ _VALID_CATEGORIES = ("fake", "real", "mix")
 class BenchmarkConfig:
     """一次 benchmark 运行的全部参数（解析后）。"""
     model: str
-    window_sec: float
+    window_sec: float | None    # manifest 模式必填；windows 模式由 jsonl 派生
     limit: int | None
     category: str
     warmup: int
@@ -63,6 +63,9 @@ class BenchmarkConfig:
             self.mode = "manifest"
             if not self.manifest_fake or not self.manifest_real:
                 raise ValueError("manifest 模式必须提供 manifest_fake 和 manifest_real")
+            # 方案 A：manifest 模式必须提供 window_sec（从 start_sec 起读多久）
+            if self.window_sec is None:
+                raise ValueError("manifest 模式必须提供 window_sec（从 start_sec 起读多久）")
             self.manifest_fake = Path(self.manifest_fake)
             self.manifest_real = Path(self.manifest_real)
             self.wav_dir_fake = Path(self.wav_dir_fake)
@@ -107,7 +110,8 @@ def load_config(
     try:
         return BenchmarkConfig(
             model=raw["model"],
-            window_sec=raw.get("window_sec", 4.0),
+            # window_sec 不再给默认值；manifest 模式必须显式提供，windows 模式可 None
+            window_sec=raw.get("window_sec"),
             limit=raw.get("limit"),
             category=raw.get("category", "mix"),
             warmup=raw.get("warmup", 3),

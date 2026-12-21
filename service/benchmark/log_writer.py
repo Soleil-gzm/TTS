@@ -55,11 +55,13 @@ class LogWriter:
                  project_root: Path | None = None):
         logs_root = logs_root or DEFAULT_LOGS_ROOT
         project_root = project_root or DEFAULT_PROJECT_ROOT
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        win_str = f"{window_sec:.1f}".replace(".", "_")
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")   # 加微秒，防同秒覆盖
+        win_str = f"{window_sec:.2f}".replace(".", "_")
         self.run_id = f"{ts}_{model_name}_win{win_str}"
         self.run_dir = logs_root / self.run_id
-        self.run_dir.mkdir(parents=True, exist_ok=True)
+        if self.run_dir.exists():
+            raise FileExistsError(f"日志目录已存在，拒绝覆盖: {self.run_dir}")
+        self.run_dir.mkdir(parents=True, exist_ok=False)
 
         self.run_meta = {
             "run_id": self.run_id,
@@ -90,13 +92,18 @@ class LogWriter:
         """运行结束：关闭文件、写 summary.json、补全 run_meta。"""
         self._samples_fp.close()
 
-        self.run_meta["num_samples"] = num_samples
+        # ---- 过滤 error 条目，只对有效样本统计 ----
+        ok = [s for s in samples if "pred_label" in s and "correct" in s]
+        num_errors = len(samples) - len(ok)
+
+        self.run_meta["num_samples"] = len(ok)    # 有效样本数
+        self.run_meta["num_errors"] = num_errors  # 推理失败数
         self.run_meta["fake_count"] = fake_count
         self.run_meta["real_count"] = real_count
 
         # ---- 计算聚合统计 ----
         def _stats(key: str) -> dict:
-            vals = [s[key] for s in samples if s.get(key) is not None]
+            vals = [s[key] for s in ok if s.get(key) is not None]
             if not vals:
                 return {"mean": 0, "median": 0, "p95": 0, "max": 0}
             arr = np.array(vals)
@@ -107,22 +114,26 @@ class LogWriter:
                 "max": round(float(arr.max()), 2),
             }
 
-        correct = sum(1 for s in samples if s.get("correct"))
-        accuracy = round(correct / num_samples, 4) if num_samples else 0
+        correct = sum(1 for s in ok if s.get("correct"))
+        accuracy = round(correct / len(ok), 4) if ok else 0.0
 
-        # 混淆矩阵
-        tp = sum(1 for s in samples if s["gt_label"] == "fake" and s["pred_label"] == "fake")
-        fn = sum(1 for s in samples if s["gt_label"] == "fake" and s["pred_label"] == "real")
-        fp = sum(1 for s in samples if s["gt_label"] == "real" and s["pred_label"] == "fake")
-        tn = sum(1 for s in samples if s["gt_label"] == "real" and s["pred_label"] == "real")
+        # 混淆矩阵（只对有效样本）
+        tp = sum(1 for s in ok if s["gt_label"] == "fake" and s["pred_label"] == "fake")
+        fn = sum(1 for s in ok if s["gt_label"] == "fake" and s["pred_label"] == "real")
+        fp = sum(1 for s in ok if s["gt_label"] == "real" and s["pred_label"] == "fake")
+        tn = sum(1 for s in ok if s["gt_label"] == "real" and s["pred_label"] == "real")
 
-        # 分标签准确率
-        fake_correct = sum(1 for s in samples if s["gt_label"] == "fake" and s["correct"])
-        real_correct = sum(1 for s in samples if s["gt_label"] == "real" and s["correct"])
+        # 分标签准确率用 ok 里的分母，不用传入的 fake_count/real_count
+        fake_ok = sum(1 for s in ok if s["gt_label"] == "fake")
+        real_ok = sum(1 for s in ok if s["gt_label"] == "real")
+        fake_correct = sum(1 for s in ok if s["gt_label"] == "fake" and s["correct"])
+        real_correct = sum(1 for s in ok if s["gt_label"] == "real" and s["correct"])
 
         # raw_score 分布（按真值标签分组，用于校准阈值）
-        fake_raw = [s["raw_score"] for s in samples if s["gt_label"] == "fake" and s.get("raw_score") is not None]
-        real_raw = [s["raw_score"] for s in samples if s["gt_label"] == "real" and s.get("raw_score") is not None]
+        fake_raw = [s["raw_score"] for s in ok
+                    if s["gt_label"] == "fake" and s.get("raw_score") is not None]
+        real_raw = [s["raw_score"] for s in ok
+                    if s["gt_label"] == "real" and s.get("raw_score") is not None]
 
         def _raw_stats(vals: list[float]) -> dict:
             if not vals:
@@ -138,6 +149,8 @@ class LogWriter:
             }
 
         summary = {
+            "num_samples": len(ok),
+            "num_errors": num_errors,
             "accuracy": accuracy,
             "confusion_matrix": {"TP": tp, "FN": fn, "FP": fp, "TN": tn},
             "phase_stats_ms": {
@@ -147,8 +160,8 @@ class LogWriter:
                 "t_total": _stats("t_total_ms"),
             },
             "per_label_accuracy": {
-                "fake": round(fake_correct / fake_count, 4) if fake_count else 0,
-                "real": round(real_correct / real_count, 4) if real_count else 0,
+                "fake": round(fake_correct / fake_ok, 4) if fake_ok else 0,
+                "real": round(real_correct / real_ok, 4) if real_ok else 0,
             },
             "raw_score_distribution": {
                 "fake": _raw_stats(fake_raw),
@@ -164,7 +177,8 @@ class LogWriter:
 
         print(f"\n{'='*60}")
         print(f"运行完成: {self.run_id}")
-        print(f"  样本数: {num_samples} (fake={fake_count}, real={real_count})")
+        print(f"  样本数: {len(ok)} (fake={fake_count}, real={real_count})"
+              f"{f', 错误={num_errors}' if num_errors else ''}")
         print(f"  准确率: {accuracy:.4f}")
         print(f"  混淆矩阵: TP={tp} FN={fn} FP={fp} TN={tn}")
         print(f"  日志目录: {self.run_dir}")

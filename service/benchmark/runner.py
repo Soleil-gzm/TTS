@@ -66,6 +66,16 @@ def run_benchmark(cfg: BenchmarkConfig):
             category=cfg.category,
             limit=cfg.limit,
         )
+        # 方案 A：CLI 若显式传了 --window，与 jsonl 窗长不一致就报错
+        if cfg.window_sec is not None and samples:
+            sample_win = samples[0].window_len
+            if abs(sample_win - cfg.window_sec) > 1e-3:
+                raise ValueError(
+                    f"windows 模式窗长由 jsonl 决定（{sample_win}s），"
+                    f"但命令行/配置指定 window_sec={cfg.window_sec}；"
+                    f"方案 A 下不允许覆盖窗长。请去掉 --window，"
+                    f"或改用 manifest 模式自行滑窗。"
+                )
     else:
         samples = load_all_samples(
             fake_manifest=cfg.manifest_fake,
@@ -74,6 +84,7 @@ def run_benchmark(cfg: BenchmarkConfig):
             limit=cfg.limit,
             wav_dir_fake=cfg.wav_dir_fake,
             wav_dir_real=cfg.wav_dir_real,
+            window_sec=cfg.window_sec,
         )
     print(f"加载样本: {len(samples)} 条 (mode={cfg.mode}, category={cfg.category}, limit={cfg.limit})")
 
@@ -82,9 +93,11 @@ def run_benchmark(cfg: BenchmarkConfig):
         [str(cfg.windows_jsonl)] if cfg.mode == "windows"
         else [str(cfg.manifest_fake), str(cfg.manifest_real)]
     )
+    # windows 模式窗长由样本派生（cfg.window_sec 可能为 None）
+    log_window = samples[0].window_len if (cfg.mode == "windows" and samples) else cfg.window_sec
     log_writer = LogWriter(
         model_name=adapter.name,
-        window_sec=cfg.window_sec,
+        window_sec=log_window,
         model_dir=getattr(adapter, "model_dir", ""),
         device=getattr(adapter, "device", "unknown"),
         threshold=adapter.threshold,
@@ -95,31 +108,34 @@ def run_benchmark(cfg: BenchmarkConfig):
     )
 
     # ---- 4. warmup：跑 N 条消化 GPU 首次开销，不进日志 ----
-    # 逻辑：先白跑前 warmup 条（消化 CUDA 首次开销），然后全部样本从头正式跑一遍
-    if cfg.warmup > 0 and len(samples) > cfg.warmup:
-        print(f"warmup: 白跑前 {cfg.warmup} 条（不进日志，消化 GPU 首次开销）...")
-        for s in samples[:cfg.warmup]:
+    # 用尾部样本白跑（不污染前 N 条正式数据），样本量太少时跳过
+    if cfg.warmup > 0 and len(samples) > 2 * cfg.warmup:
+        print(f"warmup: 白跑尾部 {cfg.warmup} 条（不进日志，消化 GPU 首次开销）...")
+        for s in samples[-cfg.warmup:]:
             try:
-                raw, sr, _ = load_wav_segment_raw(s.wav_path, s.start_sec, cfg.window_sec)
+                raw, sr, _ = load_wav_segment_raw(s.wav_path, s.start_sec, s.window_len)
                 wav = preprocess(raw, sr)
                 predict(wav, adapter)
             except Exception as e:
                 print(f"  warmup 跳过 {s.file_name}: {e}")
         print(f"warmup 完成，正式跑全部 {len(samples)} 条")
+    elif cfg.warmup > 0:
+        print(f"[warn] 样本太少（{len(samples)} 条），跳过 warmup 以避免与正式样本重叠")
 
     # ---- 5. 正式计时跑 ----
+    run_start = time.perf_counter()  # 全局计时起点
     logged_samples = []
     errors = 0
 
     for idx, s in enumerate(samples):
         try:
             # 边界检查（不静默通过）
-            warning = s.validate(cfg.window_sec)
+            warning = s.validate()
 
             # 阶段1：加载（读文件 + seek）
             t0 = time.perf_counter()
             raw, sr, actual_window_sec = load_wav_segment_raw(
-                s.wav_path, s.start_sec, cfg.window_sec)
+                s.wav_path, s.start_sec, s.window_len)
             t1 = time.perf_counter()
 
             # 阶段2：预处理（立体声→单声道、重采样、DC去除）
@@ -136,7 +152,7 @@ def run_benchmark(cfg: BenchmarkConfig):
                 "file_name": s.file_name,
                 "gt_label": s.category,
                 "start_sec": s.start_sec,
-                "requested_window_sec": cfg.window_sec,
+                "requested_window_sec": s.window_len,
                 "actual_window_sec": round(actual_window_sec, 3),
                 "t_load_ms": round((t1 - t0) * 1000, 2),
                 "t_preprocess_ms": round((t2 - t1) * 1000, 2),
@@ -163,14 +179,17 @@ def run_benchmark(cfg: BenchmarkConfig):
             log_writer.write_sample(entry)
             print(f"  [ERROR] {s.file_name}: {e}")
 
-        # 进度提示
+        # 进度提示（用全局 elapsed）
         if (idx + 1) % 100 == 0:
-            elapsed = time.perf_counter() - t0 if idx > 0 else 0
-            print(f"  进度: {idx + 1}/{len(samples)} (errors={errors})")
+            elapsed = time.perf_counter() - run_start
+            print(f"  进度: {idx + 1}/{len(samples)} "
+                  f"(errors={errors}, elapsed={elapsed:.1f}s)")
 
     # ---- 6. 收尾：写 summary ----
-    fake_count = sum(1 for s in logged_samples if s.get("gt_label") == "fake")
-    real_count = sum(1 for s in logged_samples if s.get("gt_label") == "real")
+    fake_count = sum(1 for s in logged_samples
+                     if s.get("gt_label") == "fake" and "pred_label" in s)
+    real_count = sum(1 for s in logged_samples
+                     if s.get("gt_label") == "real" and "pred_label" in s)
     log_writer.finalize(
         samples=logged_samples,
         num_samples=len(logged_samples),
@@ -188,7 +207,7 @@ def main():
     parser.add_argument("--model", choices=["wav2vec2", "ishiki"], default=None,
                         help="覆盖 yaml 里的 model")
     parser.add_argument("--window", type=float, default=None,
-                        help="覆盖 yaml 里的 window_sec（秒）")
+                        help="覆盖 yaml 里的 window_sec（秒）；manifest 模式生效，windows 模式传了会报错")
     parser.add_argument("--limit", type=int, default=None,
                         help="覆盖 yaml 里的 limit（每类别条数）")
     parser.add_argument("--category", choices=["fake", "real", "mix"], default=None,
@@ -217,6 +236,7 @@ def main():
         print("=== 生效配置 ===")
         print(json.dumps({
             "model": cfg.model,
+            "mode": cfg.mode,
             "window_sec": cfg.window_sec,
             "limit": cfg.limit,
             "category": cfg.category,
@@ -226,6 +246,8 @@ def main():
             "manifest_real": str(cfg.manifest_real),
             "wav_dir_fake": str(cfg.wav_dir_fake),
             "wav_dir_real": str(cfg.wav_dir_real),
+            "windows_jsonl": str(cfg.windows_jsonl),
+            "data_root": str(cfg.data_root),
             "logs_root": str(cfg.logs_root),
             "project_root": str(cfg.project_root),
         }, ensure_ascii=False, indent=2))
