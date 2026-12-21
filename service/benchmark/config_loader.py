@@ -24,12 +24,18 @@ class BenchmarkConfig:
     category: str
     warmup: int
     notes: str
-    manifest_fake: Path
-    manifest_real: Path
-    wav_dir_fake: Path
-    wav_dir_real: Path
+    # 模式 1: 原始 manifest（fake/real 分文件）
+    manifest_fake: Path | None
+    manifest_real: Path | None
+    wav_dir_fake: Path | None
+    wav_dir_real: Path | None
+    # 模式 2: 06 windows jsonl（单文件，含 start/end）
+    windows_jsonl: Path | None
+    data_root: Path | None
+    # 通用
     logs_root: Path
     project_root: Path
+    mode: str = "manifest"   # "manifest" / "windows"
 
     def __post_init__(self):
         # ---- 严格校验：参数不匹配直接报错，禁止静默通过 ----
@@ -44,25 +50,37 @@ class BenchmarkConfig:
         if self.warmup < 0:
             raise ValueError(f"warmup 必须 >= 0，当前: {self.warmup}")
 
-        # ---- 路径全部转成 Path，不做任何拼接 ----
-        self.manifest_fake = Path(self.manifest_fake)
-        self.manifest_real = Path(self.manifest_real)
-        self.wav_dir_fake = Path(self.wav_dir_fake)
-        self.wav_dir_real = Path(self.wav_dir_real)
+        # ---- 模式判定与路径校验 ----
+        if self.windows_jsonl:
+            self.mode = "windows"
+            self.windows_jsonl = Path(self.windows_jsonl)
+            self.data_root = Path(self.data_root)
+            if not self.windows_jsonl.exists():
+                raise FileNotFoundError(f"windows_jsonl 不存在: {self.windows_jsonl}")
+            if not self.data_root.exists():
+                raise FileNotFoundError(f"data_root 不存在: {self.data_root}")
+        else:
+            self.mode = "manifest"
+            if not self.manifest_fake or not self.manifest_real:
+                raise ValueError("manifest 模式必须提供 manifest_fake 和 manifest_real")
+            self.manifest_fake = Path(self.manifest_fake)
+            self.manifest_real = Path(self.manifest_real)
+            self.wav_dir_fake = Path(self.wav_dir_fake)
+            self.wav_dir_real = Path(self.wav_dir_real)
+            # ---- 路径存在性校验（不静默通过） ----
+            if self.category in ("fake", "mix"):
+                if not self.manifest_fake.exists():
+                    raise FileNotFoundError(f"manifest_fake 不存在: {self.manifest_fake}")
+                if not self.wav_dir_fake.exists():
+                    raise FileNotFoundError(f"wav_dir_fake 不存在: {self.wav_dir_fake}")
+            if self.category in ("real", "mix"):
+                if not self.manifest_real.exists():
+                    raise FileNotFoundError(f"manifest_real 不存在: {self.manifest_real}")
+                if not self.wav_dir_real.exists():
+                    raise FileNotFoundError(f"wav_dir_real 不存在: {self.wav_dir_real}")
+
         self.logs_root = Path(self.logs_root)
         self.project_root = Path(self.project_root)
-
-        # ---- 路径存在性校验（不静默通过） ----
-        if self.category in ("fake", "mix"):
-            if not self.manifest_fake.exists():
-                raise FileNotFoundError(f"manifest_fake 不存在: {self.manifest_fake}")
-            if not self.wav_dir_fake.exists():
-                raise FileNotFoundError(f"wav_dir_fake 不存在: {self.wav_dir_fake}")
-        if self.category in ("real", "mix"):
-            if not self.manifest_real.exists():
-                raise FileNotFoundError(f"manifest_real 不存在: {self.manifest_real}")
-            if not self.wav_dir_real.exists():
-                raise FileNotFoundError(f"wav_dir_real 不存在: {self.wav_dir_real}")
 
 
 def load_config(
@@ -94,10 +112,14 @@ def load_config(
             category=raw.get("category", "mix"),
             warmup=raw.get("warmup", 3),
             notes=raw.get("notes", ""),
-            manifest_fake=raw["manifest_fake"],
-            manifest_real=raw["manifest_real"],
-            wav_dir_fake=raw["wav_dir_fake"],
-            wav_dir_real=raw["wav_dir_real"],
+            # manifest 模式字段（可选）
+            manifest_fake=raw.get("manifest_fake"),
+            manifest_real=raw.get("manifest_real"),
+            wav_dir_fake=raw.get("wav_dir_fake"),
+            wav_dir_real=raw.get("wav_dir_real"),
+            # windows 模式字段（可选）
+            windows_jsonl=raw.get("windows_jsonl"),
+            data_root=raw.get("data_root"),
             logs_root=raw.get("logs_root",
                               "/home/zimeng/work/projects/TTS/logs/benchmark"),
             project_root=raw.get("project_root",

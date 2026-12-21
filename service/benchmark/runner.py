@@ -31,7 +31,7 @@ import numpy as np
 from audio_io import load_wav_segment_raw, preprocess
 from unified_predict import predict
 from benchmark.config_loader import BenchmarkConfig, load_config
-from benchmark.manifest_loader import load_all_samples
+from benchmark.manifest_loader import load_all_samples, load_window_manifest
 from benchmark.log_writer import LogWriter
 
 
@@ -58,25 +58,37 @@ def run_benchmark(cfg: BenchmarkConfig):
     adapter = get_adapter(cfg.model)
     print(f"模型加载完成: {adapter.name}")
 
-    # ---- 2. 加载样本 ----
-    samples = load_all_samples(
-        fake_manifest=cfg.manifest_fake,
-        real_manifest=cfg.manifest_real,
-        category=cfg.category,
-        limit=cfg.limit,
-        wav_dir_fake=cfg.wav_dir_fake,
-        wav_dir_real=cfg.wav_dir_real,
-    )
-    print(f"加载样本: {len(samples)} 条 (category={cfg.category}, limit={cfg.limit})")
+    # ---- 2. 加载样本（按 mode 分流）----
+    if cfg.mode == "windows":
+        samples = load_window_manifest(
+            windows_jsonl=cfg.windows_jsonl,
+            data_root=cfg.data_root,
+            category=cfg.category,
+            limit=cfg.limit,
+        )
+    else:
+        samples = load_all_samples(
+            fake_manifest=cfg.manifest_fake,
+            real_manifest=cfg.manifest_real,
+            category=cfg.category,
+            limit=cfg.limit,
+            wav_dir_fake=cfg.wav_dir_fake,
+            wav_dir_real=cfg.wav_dir_real,
+        )
+    print(f"加载样本: {len(samples)} 条 (mode={cfg.mode}, category={cfg.category}, limit={cfg.limit})")
 
     # ---- 3. 创建日志写入器 ----
+    manifest_paths = (
+        [str(cfg.windows_jsonl)] if cfg.mode == "windows"
+        else [str(cfg.manifest_fake), str(cfg.manifest_real)]
+    )
     log_writer = LogWriter(
         model_name=adapter.name,
         window_sec=cfg.window_sec,
         model_dir=getattr(adapter, "model_dir", ""),
         device=getattr(adapter, "device", "unknown"),
         threshold=adapter.threshold,
-        manifest_paths=[str(cfg.manifest_fake), str(cfg.manifest_real)],
+        manifest_paths=manifest_paths,
         notes=cfg.notes,
         logs_root=cfg.logs_root,
         project_root=cfg.project_root,

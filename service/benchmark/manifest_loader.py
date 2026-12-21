@@ -118,3 +118,53 @@ def load_all_samples(
         samples.extend(real_samples)
 
     return samples
+
+
+# ---------------- 06 windows jsonl 模式 ----------------
+# 06_sliding_window.py 产出的格式:
+#   {"file_name": "x.wav", "src_rel_path": "test/fake/x.wav",
+#    "category": "fake", "cluster_tag": "fake_c0",
+#    "start_sec": 0.0, "end_sec": 1.0, "speech_ratio": 0.74}
+
+
+def load_window_manifest(
+    windows_jsonl: str | Path,
+    data_root: str | Path,
+    category: str = "mix",
+    limit: int | None = None,
+) -> list[BenchmarkSample]:
+    """读 06 产出的 windows jsonl，每条窗 = 一个 BenchmarkSample。
+
+    Args:
+        windows_jsonl: 06 的 windows jsonl 路径（如 test_windows.jsonl）
+        data_root: data_cluster_set 根目录（wav hardlink 所在处）
+        category: "fake" / "real" / "mix"，过滤类别
+        limit: 最多取多少条窗（None = 全部）
+
+    Returns:
+        BenchmarkSample 列表，wav_path = data_root / src_rel_path
+    """
+    data_root = Path(data_root)
+    samples = []
+    with open(windows_jsonl, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            entry = json.loads(line)
+            cat = entry.get("category")
+            if category != "mix" and cat != category:
+                continue
+            # start_sec 直接从 jsonl 读，不再用 segments[0]
+            # duration_sec 用 end_sec（窗长 = 1s）
+            wav_path = data_root / entry["src_rel_path"]
+            samples.append(BenchmarkSample(
+                file_name=entry["file_name"],
+                category=cat,
+                start_sec=entry["start_sec"],
+                duration_sec=entry["end_sec"],  # 窗的时长（1s），用于 validate
+                wav_dir=wav_path.parent,         # wav_path 已完整指向 hardlink
+            ))
+    if limit:
+        samples = samples[:limit]
+    return samples
