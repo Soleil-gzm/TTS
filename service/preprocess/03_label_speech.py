@@ -192,16 +192,40 @@ def label_one(path, method, vad_cfg, category):
 def iter_wavs(data_root, cats, compare, compare_n):
     """遍历 data_root 下的 wav 文件。
 
-    取数规则：直接扫描 data_root/*.wav（平铺目录），不再往里拼 <cat> 子目录。
-    category 标签由 yaml 配置传入，不再从目录名推导。
+    取数规则：扫描 data_root/<cat>/*.wav，category 从子目录名推导。
+    若 data_root 下直接平铺 *.wav（无子目录），则退化为平铺模式，
+    category 用 yaml 里配置的第一个。
     """
+    # 优先：<data_root>/<cat>/*.wav 结构
+    cat_map = {}
+    for cat_dir in sorted(Path(data_root).iterdir()):
+        if cat_dir.is_dir() and cat_dir.name in cats:
+            ws = sorted(cat_dir.glob("*.wav"))
+            if ws:
+                cat_map[cat_dir.name] = ws
+
+    if cat_map:
+        # 校验 yaml 配置里的 cat 都有数据
+        missing = [c for c in cats if c not in cat_map]
+        if missing:
+            print(f"[warn] 配置中的 category 在 {data_root} 下没找到 wav: {missing}")
+        files = []
+        for cat, ws in cat_map.items():
+            if compare:
+                idx = np.linspace(0, len(ws) - 1, compare_n).astype(int)
+                ws = [ws[i] for i in idx]
+            files.extend([(cat, p) for p in ws])
+        if not files:
+            raise FileNotFoundError(f"{data_root}/<cat>/*.wav 下没找到任何 wav 文件")
+        return files
+
+    # 退化：平铺 data_root/*.wav
     wavs = sorted(Path(data_root).glob("*.wav"))
     if not wavs:
-        raise FileNotFoundError(f"{data_root} 下没找到任何 wav 文件")
+        raise FileNotFoundError(f"{data_root} 下没找到任何 wav 文件（平铺或 <cat>/ 子目录均无）")
     if compare:
         idx = np.linspace(0, len(wavs) - 1, compare_n).astype(int)
         wavs = [wavs[i] for i in idx]
-    # 单 category 模式：所有 wav 都属于 yaml 里配置的那个 category
     cat = cats[0] if cats else "unknown"
     return [(cat, p) for p in wavs]
 
