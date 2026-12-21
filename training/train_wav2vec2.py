@@ -122,14 +122,95 @@ def build_windows_from_manifest(
     return windows
 
 
+# ---------------- 06 windows jsonl 模式 ----------------
+# 06_sliding_window.py 产出的格式:
+#   {"file_name": "x.wav", "src_rel_path": "train/fake/x.wav",
+#    "category": "fake", "start_sec": 0.0, "end_sec": 1.0, "speech_ratio": 0.74}
+
+
+def build_windows_from_windows_jsonl(
+    windows_jsonl: str,
+    data_root: str,
+    win: int = WIN,
+) -> list[dict]:
+    """读 06 产出的 windows jsonl，每行一条预切好的 1s 窗。
+
+    直接按 start_sec / end_sec 从 wav 里切片，不再自己滑窗。
+    短于 win 的 pad 到 win。
+
+    Args:
+        windows_jsonl: 06 的 windows jsonl 路径
+        data_root: data_cluster_set 根目录（wav hardlink 所在处）
+        win: 窗长（采样点），默认 16000 = 1s
+
+    Returns:
+        [{"input_array": np.ndarray(16000,), "label": int}, ...]
+    """
+    rows = load_jsonl(windows_jsonl)
+    data_root = Path(data_root)
+    windows = []
+    skipped = 0
+
+    # 缓存已加载的 wav（同一条 wav 的多个窗复用）
+    wav_cache: dict[str, np.ndarray] = {}
+
+    for entry in rows:
+        category = entry["category"]
+        if category not in LABEL2ID:
+            continue
+        label_id = LABEL2ID[category]
+
+        wav_path = data_root / entry["src_rel_path"]
+        wav_key = str(wav_path)
+
+        # 复用缓存
+        if wav_key not in wav_cache:
+            if not wav_path.exists():
+                skipped += 1
+                continue
+            try:
+                wav, _ = librosa.load(str(wav_path), sr=SR, mono=True)
+                wav_cache[wav_key] = wav.astype(np.float32)
+            except Exception as e:
+                print(f"  [skip] {wav_path.name}: {e}")
+                skipped += 1
+                continue
+
+        wav = wav_cache[wav_key]
+
+        start_sample = int(entry["start_sec"] * SR)
+        end_sample = int(entry["end_sec"] * SR)
+        chunk = wav[start_sample:end_sample]
+
+        # pad 到 win
+        if len(chunk) < win:
+            padded = np.zeros(win, dtype=np.float32)
+            padded[: len(chunk)] = chunk
+            chunk = padded
+
+        windows.append({"input_array": chunk, "label": label_id})
+
+    print(f"  {windows_jsonl} → {len(windows)} 窗口 (skipped={skipped})")
+    return windows
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--train_fake_jsonl", required=True, help="prepare_splits.py 产出的 train_fake.jsonl")
-    ap.add_argument("--train_real_jsonl", required=True, help="prepare_splits.py 产出的 train_real.jsonl")
-    ap.add_argument("--val_fake_jsonl", required=True, help="prepare_splits.py 产出的 val_fake.jsonl")
-    ap.add_argument("--val_real_jsonl", required=True, help="prepare_splits.py 产出的 val_real.jsonl")
-    ap.add_argument("--wav_dir_fake", required=True, help="fake 类原始 wav 目录")
-    ap.add_argument("--wav_dir_real", required=True, help="real 类原始 wav 目录")
+    # 模式 1: manifest 模式（原）
+    ap.add_argument("--train_fake_jsonl", default=None)
+    ap.add_argument("--train_real_jsonl", default=None)
+    ap.add_argument("--val_fake_jsonl", default=None)
+    ap.add_argument("--val_real_jsonl", default=None)
+    ap.add_argument("--wav_dir_fake", default=None)
+    ap.add_argument("--wav_dir_real", default=None)
+    # 模式 2: windows jsonl 模式（06 产出）
+    ap.add_argument("--train_windows_jsonl", default=None,
+                    help="06 的 train_windows.jsonl")
+    ap.add_argument("--val_windows_jsonl", default=None,
+                    help="06 的 val_windows.jsonl")
+    ap.add_argument("--data_root", default=None,
+                    help="data_cluster_set 根目录（windows 模式用）")
+    # 通用
     ap.add_argument("--base_model", default="../models/deepfake-audio-detector-wav2vec2")
     ap.add_argument("--output_dir", default="../models/my-deepfake-detector")
     ap.add_argument("--epochs", type=int, default=5)
@@ -140,18 +221,33 @@ def main():
     ap.add_argument("--no_freeze_cnn", dest="freeze_cnn", action="store_false")
     args = ap.parse_args()
 
-    wav_dir_by_category = {"fake": args.wav_dir_fake, "real": args.wav_dir_real}
-    train_jsonls = {"fake": args.train_fake_jsonl, "real": args.train_real_jsonl}
-    val_jsonls = {"fake": args.val_fake_jsonl, "real": args.val_real_jsonl}
+    # ---- 模式判定 ----
+    windows_mode = bool(args.train_windows_jsonl and args.val_windows_jsonl and args.data_root)
+    if windows_mode:
+        print(f"模式: windows jsonl（06 产出）")
+        print(f"  train: {args.train_windows_jsonl}")
+        print(f"  val:   {args.val_windows_jsonl}")
+        print(f"  data_root: {args.data_root}")
+    else:
+        print(f"模式: manifest（原）")
+        wav_dir_by_category = {"fake": args.wav_dir_fake, "real": args.wav_dir_real}
+        train_jsonls = {"fake": args.train_fake_jsonl, "real": args.train_real_jsonl}
+        val_jsonls = {"fake": args.val_fake_jsonl, "real": args.val_real_jsonl}
 
     # ---- 1. 加载特征提取器（与原模型一致）----
     extractor = AutoFeatureExtractor.from_pretrained(args.base_model)
 
     # ---- 2. 构建窗口数据集 ----
-    print("构建训练窗口（遍历所有 VAD 段滑窗）...")
-    train_rows = build_windows_from_manifest(train_jsonls, wav_dir_by_category)
-    print("构建验证窗口...")
-    val_rows = build_windows_from_manifest(val_jsonls, wav_dir_by_category)
+    if windows_mode:
+        print("构建训练窗口（从 06 windows jsonl 读）...")
+        train_rows = build_windows_from_windows_jsonl(args.train_windows_jsonl, args.data_root)
+        print("构建验证窗口...")
+        val_rows = build_windows_from_windows_jsonl(args.val_windows_jsonl, args.data_root)
+    else:
+        print("构建训练窗口（遍历所有 VAD 段滑窗）...")
+        train_rows = build_windows_from_manifest(train_jsonls, wav_dir_by_category)
+        print("构建验证窗口...")
+        val_rows = build_windows_from_manifest(val_jsonls, wav_dir_by_category)
 
     train_ds = Dataset.from_list(train_rows)
     val_ds = Dataset.from_list(val_rows)
