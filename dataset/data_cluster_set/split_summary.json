@@ -1,0 +1,19 @@
+{
+  "fake": {
+    "total": 500,
+    "train": 401,
+    "val": 51,
+    "test": 48
+  },
+  "real": {
+    "total": 500,
+    "train": 400,
+    "val": 50,
+    "test": 50
+  },
+  "total": {
+    "train": 801,
+    "val": 101,
+    "test": 98
+  }
+}
