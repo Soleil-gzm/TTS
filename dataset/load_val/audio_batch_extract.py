@@ -21,7 +21,7 @@ CATEGORY_MAP = {
 }
 
 # 只解压这批，避免旧包混入
-ZIP_GLOB = "*seed42_500*.zip"
+ZIP_GLOB = "*seed42_1000*.zip"
 
 
 def extract_one(zip_path: Path, dest_dir: Path) -> int:
