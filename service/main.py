@@ -32,10 +32,9 @@ adapter.threshold = cfg.threshold_primary   # 用 yaml 里的阈值覆盖类属�
 class DetectResult(BaseModel):
     raw_score: float        # 模型原始分数压成的标量（模型间含义不同）
     fake_prob: float        # 归一化概率
-    is_fake: bool           # fake_prob >= threshold_primary 判为合成
-    verdict: str            # "tts" / "real" / "suspect"（三层判决）
+    is_fake: bool           # decision_score >= threshold 判为合成
     model: str              # 当前用的哪个模型
-    threshold: float        # 当前用的主阈值
+    threshold: float        # 当前生效的判决阈值
 
 
 @app.get("/health")
@@ -61,12 +60,11 @@ async def detect(audio: UploadFile = File(...)):
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"音频解析失败: {e}")
 
-    result = predict(wav, adapter, suspect_range=(cfg.suspect_lower, cfg.suspect_upper))
+    result = predict(wav, adapter)
     return DetectResult(
         raw_score=result.raw_score,
         fake_prob=result.fake_prob,
         is_fake=result.is_fake,
-        verdict=result.verdict,
         model=result.model,
         threshold=result.threshold,
     )

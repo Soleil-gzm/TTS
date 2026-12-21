@@ -23,7 +23,7 @@ class Wav2Vec2BaseAdapter(ModelAdapter):
     """deepfake-audio-detector-wav2vec2 的适配器。"""
 
     name = "wav2vec2-base"
-    threshold = 0.5          # softmax prob 在 [0,1]，用 0.5 分界
+    threshold = 0.5          # decision_score = fake_prob（softmax 空间），0.5 分界
 
     def __init__(self, model_dir: str = MODEL_DIR, device: str = DEVICE):
         self.model_dir = model_dir

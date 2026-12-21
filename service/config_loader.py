@@ -20,29 +20,12 @@ class ServiceConfig:
     """生产服务的全部参数（解析后）。"""
     model_dir: str
     device: str
-    threshold_primary: float     # P(fake) >= 此值判 TTS
-    suspect_lower: float         # 存疑区下沿
-    suspect_upper: float         # 存疑区上沿
+    threshold_primary: float     # decision_score >= 此值判 TTS（wav2vec2=prob 空间，ishiki=logit 空间）
 
     def __post_init__(self):
         # ---- 严格校验：参数不合法直接报错，禁止静默通过 ----
-        if not (0.0 <= self.threshold_primary <= 1.0):
-            raise ValueError(
-                f"threshold_primary 必须在 [0,1]，当前: {self.threshold_primary}")
-        if not (0.0 <= self.suspect_lower <= 1.0):
-            raise ValueError(
-                f"suspect_lower 必须在 [0,1]，当前: {self.suspect_lower}")
-        if not (0.0 <= self.suspect_upper <= 1.0):
-            raise ValueError(
-                f"suspect_upper 必须在 [0,1]，当前: {self.suspect_upper}")
-        if self.suspect_upper <= self.suspect_lower:
-            raise ValueError(
-                f"suspect_upper({self.suspect_upper}) 必须大于 "
-                f"suspect_lower({self.suspect_lower})")
-        if self.threshold_primary < self.suspect_lower:
-            raise ValueError(
-                f"threshold_primary({self.threshold_primary}) 不能小于 "
-                f"suspect_lower({self.suspect_lower})，否则存疑区无意义")
+        if self.threshold_primary is None:
+            raise ValueError("threshold_primary 不能为空")
 
         # ---- 路径存在性校验（启动时就发现问题，不等到请求才报）----
         if not Path(self.model_dir).exists():
@@ -67,8 +50,6 @@ def load_service_config(config_path: str | Path | None = None) -> ServiceConfig:
             model_dir=raw["model"]["model_dir"],
             device=raw["model"].get("device", "cpu"),
             threshold_primary=raw["thresholds"]["primary"],
-            suspect_lower=raw["thresholds"].get("suspect_lower", 0.5),
-            suspect_upper=raw["thresholds"].get("suspect_upper", 0.99),
         )
     except KeyError as e:
         raise KeyError(f"配置文件 {config_path} 缺少必填字段: {e}") from e

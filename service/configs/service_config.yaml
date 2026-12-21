@@ -2,8 +2,14 @@
 # 生产服务配置：判决参数（与 benchmark 配置分开）
 #
 # 【阈值来源】
-#   用 service/benchmark/eval_thresholds.py 在 test 集上扫出来的工作 θ。
+#   用 service/benchmark/eval_thresholds.py 在 **val 集**上扫出来的工作 θ。
+#   **禁止用 test 集挑阈值**：val 上锁定 θ 后，test 只做一次前向评估。
 #   改这里 = 改服务判决口径，重启 uvicorn 生效，无需动代码。
+#
+# 【判决口径】
+#   decision_score(raw, prob) >= primary → 判为 TTS
+#   wav2vec2 的 decision_score = fake_prob（softmax 空间），primary 用 0.5
+#   ishiki 的 decision_score = raw_logit（logit 空间），primary 需在 val 上实测校准
 #
 # 【启动】
 #   cd /home/zimeng/work/projects/TTS/service
@@ -16,11 +22,6 @@ model:
   model_dir: /home/zimeng/work/projects/TTS/models/deepfake-audio-detector-wav2vec2
   device: cuda:0          # 无 GPU 时改成 cpu
 
-# ---------------- 判决阈值（三层策略）----------------
-# P(fake) >= primary        → 直接判 TTS 合成
-# suspect_lower < P(fake) < suspect_upper → 存疑，转人工复核
-# P(fake) <= suspect_lower  → 判真人
+# ---------------- 判决阈值（单层，无 suspect 分层）----------------
 thresholds:
-  primary: 0.99           # 主阈值：P(fake) >= 此值判 TTS
-  suspect_lower: 0.5      # 存疑区下沿
-  suspect_upper: 0.99    # 存疑区上沿（与 primary 对齐）
+  primary: 0.5           # decision_score >= 此值判为 TTS
