@@ -253,9 +253,16 @@ def main():
     val_ds = Dataset.from_list(val_rows)
 
     def preprocess(batch):
-        batch["input_values"] = [
-            extractor(x, sampling_rate=SR).input_values[0] for x in batch["input_array"]
-        ]
+        vals = []
+        for x in batch["input_array"]:
+            v = extractor(x, sampling_rate=SR).input_values[0]
+            # 固定截断/pad 到 16000，保证所有样本长度一致
+            if len(v) > 16000:
+                v = v[:16000]
+            elif len(v) < 16000:
+                v = np.pad(v, (0, 16000 - len(v)))
+            vals.append(v)
+        batch["input_values"] = vals
         batch["labels"] = batch["label"]
         return batch
 
@@ -284,7 +291,7 @@ def main():
         num_train_epochs=args.epochs,
         learning_rate=args.lr,
         fp16=torch.cuda.is_available(),
-        eval_strategy="epoch",
+        evaluation_strategy="epoch",   # transformers 4.40 用 evaluation_strategy
         save_strategy="epoch",
         load_best_model_at_end=True,
         metric_for_best_model="eval_loss",
