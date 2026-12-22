@@ -18,13 +18,14 @@
 用法（Linux/GPU 服务器）：
   cd /home/zimeng/work/projects/TTS/training
   python train_wav2vec2.py \
-      --train_jsonl ../dataset/tts_splits/train.jsonl \
-      --val_jsonl   ../dataset/tts_splits/val.jsonl \
-      --wav_dir_fake ../dataset/tts/fake_tts \
-      --wav_dir_real ../dataset/tts/real_tts \
+      --train_windows_jsonl ../dataset/data_cluster_set/windows/train_windows.jsonl \
+      --val_windows_jsonl   ../dataset/data_cluster_set/windows/val_windows.jsonl \
+      --data_root ../dataset/data_cluster_set \
       --base_model ../models/deepfake-audio-detector-wav2vec2 \
-      --output_dir ../models/my-deepfake-detector \
-      --epochs 5 --batch_size 8 --lr 1e-4
+      --output_dir ../models/my-deepfake-detector
+
+  训练超参（epochs / batch_size / lr / warmup / 策略等）直接改 main() 里的
+  TrainingArguments，不走命令行。
 """
 import argparse
 import json
@@ -213,9 +214,6 @@ def main():
     # 通用
     ap.add_argument("--base_model", default="../models/deepfake-audio-detector-wav2vec2")
     ap.add_argument("--output_dir", default="../models/my-deepfake-detector")
-    ap.add_argument("--epochs", type=int, default=5)
-    ap.add_argument("--batch_size", type=int, default=8)
-    ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--freeze_cnn", action="store_true", default=True,
                     help="冻结 CNN 前端（默认开，省显存防过拟合）")
     ap.add_argument("--no_freeze_cnn", dest="freeze_cnn", action="store_false")
@@ -286,18 +284,22 @@ def main():
     # ---- 4. 训练 ----
     training_args = TrainingArguments(
         output_dir=args.output_dir + "_ckpt",
-        per_device_train_batch_size=args.batch_size,
-        per_device_eval_batch_size=args.batch_size,
-        num_train_epochs=args.epochs,
-        learning_rate=args.lr,
+        logging_dir=args.output_dir + "_ckpt/runs",  # TensorBoard 事件文件目录（会自动建子目录）
+        per_device_train_batch_size=8,   # 单卡训练 batch
+        per_device_eval_batch_size=8,    # 单卡评估 batch
+        num_train_epochs=5,
+        learning_rate=1e-4,
+        warmup_ratio=0.1,              # 前 10% 步数线性预热，避免前期大 lr 破坏预训练权重
         fp16=torch.cuda.is_available(),
-        evaluation_strategy="epoch",   # transformers 4.40 用 evaluation_strategy
-        save_strategy="epoch",
+        evaluation_strategy="steps",   # transformers 4.40 用 evaluation_strategy
+        eval_steps=50,                 # 每 50 step 验证一次
+        save_strategy="steps",         # 必须与 evaluation_strategy 一致，否则 load_best_model_at_end 报错
+        save_total_limit=1,            # 只保留最新 checkpoint（最佳 checkpoint 由 Trainer 保护）
         load_best_model_at_end=True,
         metric_for_best_model="eval_loss",
         greater_is_better=False,
         logging_steps=50,
-        report_to=[],
+        report_to=["tensorboard"],
     )
 
     trainer = Trainer(
