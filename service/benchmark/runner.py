@@ -3,11 +3,11 @@
 用法：
     cd /home/zimeng/work/projects/TTS/service/benchmark
 
-    # 用默认配置（configs/benchmark_config.yaml）跑
+    # 用默认配置（configs/benchmark_config_finetuned.yaml）跑
     python runner.py
 
-    # 用另一份实验配置跑（把 yaml 里的参数全换掉）
-    python runner.py --config configs/benchmark_config.yaml
+    # 用另一份配置跑：baseline = 预训练对照组
+    python runner.py --config configs/benchmark_config_baseline.yaml
 
     # CLI 临时覆盖（优先级高于 yaml，适合快速扫参）
     python runner.py --window 2.0 --limit 200
@@ -209,7 +209,7 @@ def run_benchmark(cfg: BenchmarkConfig):
 def main():
     parser = argparse.ArgumentParser(description="TTS fake detection benchmark")
     parser.add_argument("--config", type=str, default=None,
-                        help="yaml 配置路径；默认用 configs/benchmark_config.yaml")
+                        help="yaml 配置路径；默认用 configs/benchmark_config_finetuned.yaml")
     parser.add_argument("--model", choices=["wav2vec2", "ishiki"], default=None,
                         help="覆盖 yaml 里的 model")
     parser.add_argument("--model-dir", type=str, default=None,

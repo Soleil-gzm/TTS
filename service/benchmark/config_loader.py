@@ -1,15 +1,15 @@
 """benchmark 配置加载：从 yaml 读取实验参数，CLI 可选覆盖。
 
 用法：
-    cfg = load_config("configs/benchmark_config.yaml")
-    cfg = load_config("configs/benchmark_config.yaml", cli_overrides={"window_sec": 2.0})
+    cfg = load_config("configs/benchmark_config_finetuned.yaml")
+    cfg = load_config("configs/benchmark_config_finetuned.yaml", cli_overrides={"window_sec": 2.0})
 """
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
-DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs" / "benchmark_config.yaml"
+DEFAULT_CONFIG = Path(__file__).resolve().parent / "configs" / "benchmark_config_finetuned.yaml"
 
 _VALID_MODELS = ("wav2vec2", "ishiki")
 _VALID_CATEGORIES = ("fake", "real", "mix")
@@ -96,7 +96,7 @@ def load_config(
     """读 yaml 并解析成 BenchmarkConfig。
 
     Args:
-        config_path: yaml 路径；None = 用默认 configs/benchmark_config.yaml
+        config_path: yaml 路径；None = 用默认 configs/benchmark_config_finetuned.yaml
         cli_overrides: CLI 覆盖的字段（key 与 yaml 字段同名，值优先于 yaml）
     """
     config_path = Path(config_path) if config_path else DEFAULT_CONFIG
