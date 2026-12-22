@@ -20,16 +20,22 @@
   python train_wav2vec2.py \
       --train_windows_jsonl ../dataset/data_cluster_set/windows/train_windows.jsonl \
       --val_windows_jsonl   ../dataset/data_cluster_set/windows/val_windows.jsonl \
+      --test_windows_jsonl  ../dataset/data_cluster_set/windows/test_windows.jsonl \
       --data_root ../dataset/data_cluster_set \
-      --base_model ../models/deepfake-audio-detector-wav2vec2 \
-      --output_dir ../models/my-deepfake-detector
+      --run_name lr5e5_ep3
+
+产物布局（每次运行独立目录，不会互相覆盖）：
+  <runs_root>/<run_name>/model/              最终模型（service_config 指向这里）
+                        /ckpt/               checkpoint
+                        /tb/                 TensorBoard 事件
+                        /test_metrics.json   test 集指标
 
   训练超参（epochs / batch_size / lr / warmup / 策略等）直接改 main() 里的
   TrainingArguments，不走命令行。
 """
 import argparse
 import json
-import os
+from datetime import datetime
 from pathlib import Path
 
 import librosa
@@ -195,6 +201,80 @@ def build_windows_from_windows_jsonl(
     return windows
 
 
+def evaluate_on_test(
+    model_dir: str,
+    test_windows_jsonl: str,
+    data_root: str,
+    batch_size: int = 64,
+    threshold: float = 0.5,
+) -> dict:
+    """加载已保存的模型，在 test 集上算指标。
+
+    重新从 model_dir 读盘，而不是复用内存里的 model —— 这样验证的是
+    "实际保存下来的那份权重"，能顺带发现保存环节的问题。
+
+    test 集全程不参与训练和 checkpoint 选择，只在这里用一次。
+    """
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    extractor = AutoFeatureExtractor.from_pretrained(model_dir)
+    model = AutoModelForAudioClassification.from_pretrained(model_dir).to(device).eval()
+
+    # 从 config.id2label 找 fake 列，和推理端 adapter 的逻辑保持一致
+    fake_idx = next(
+        (int(i) for i, lab in model.config.id2label.items() if "fake" in str(lab).lower()),
+        LABEL2ID["fake"],
+    )
+
+    rows = build_windows_from_windows_jsonl(test_windows_jsonl, data_root)
+    if not rows:
+        raise ValueError(f"test 集为空: {test_windows_jsonl}")
+
+    probs, labels = [], []
+    for i in range(0, len(rows), batch_size):
+        batch = rows[i:i + batch_size]
+        vals = []
+        for r in batch:
+            v = extractor(r["input_array"], sampling_rate=SR).input_values[0]
+            # 与训练时 preprocess 完全一致的截断/补齐，否则无法 stack 成 batch
+            if len(v) > WIN:
+                v = v[:WIN]
+            elif len(v) < WIN:
+                v = np.pad(v, (0, WIN - len(v)))
+            vals.append(v)
+        inputs = torch.from_numpy(np.stack(vals).astype(np.float32)).to(device)
+        with torch.no_grad():
+            logits = model(input_values=inputs).logits          # (B, 2)
+            p = torch.softmax(logits, dim=-1)[:, fake_idx]       # fake 列概率
+        probs.extend(p.cpu().numpy().tolist())
+        labels.extend([r["label"] for r in batch])
+
+    probs = np.asarray(probs)
+    labels = np.asarray(labels)
+    fake, real = LABEL2ID["fake"], LABEL2ID["real"]
+    preds = np.where(probs >= threshold, fake, real)
+
+    tp = int(((preds == fake) & (labels == fake)).sum())
+    fn = int(((preds == real) & (labels == fake)).sum())
+    fp = int(((preds == fake) & (labels == real)).sum())
+    tn = int(((preds == real) & (labels == real)).sum())
+
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+
+    return {
+        "model_dir": str(model_dir),
+        "test_windows_jsonl": str(test_windows_jsonl),
+        "threshold": threshold,
+        "n_samples": int(len(labels)),
+        "accuracy": float((preds == labels).mean()),
+        "fake_precision": precision,
+        "fake_recall": recall,
+        "fake_f1": f1,
+        "confusion": {"tp": tp, "fp": fp, "fn": fn, "tn": tn},
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     # 模式 1: manifest 模式（原）
@@ -213,11 +293,28 @@ def main():
                     help="data_cluster_set 根目录（windows 模式用）")
     # 通用
     ap.add_argument("--base_model", default="../models/deepfake-audio-detector-wav2vec2")
-    ap.add_argument("--output_dir", default="../models/my-deepfake-detector")
+    ap.add_argument("--runs_root", default="../models/runs",
+                    help="实验根目录，每次运行在其下建 <run_name>/{model,ckpt,tb}")
+    ap.add_argument("--run_name", default=None,
+                    help="本次运行名，默认用时间戳；同名目录已存在则直接报错")
+    ap.add_argument("--test_windows_jsonl", default=None,
+                    help="06 的 test_windows.jsonl，给了就在训练结束后跑 test 指标")
     ap.add_argument("--freeze_cnn", action="store_true", default=True,
                     help="冻结 CNN 前端（默认开，省显存防过拟合）")
     ap.add_argument("--no_freeze_cnn", dest="freeze_cnn", action="store_false")
     args = ap.parse_args()
+
+    # ---- 0. 运行目录（每次运行独立，已存在直接报错，绝不静默覆盖）----
+    run_name = args.run_name or datetime.now().strftime("%Y%m%d_%H%M%S")
+    run_dir = Path(args.runs_root) / run_name
+    if run_dir.exists():
+        raise FileExistsError(f"运行目录已存在，拒绝覆盖: {run_dir}（换一个 --run_name）")
+    model_out = run_dir / "model"
+    ckpt_dir = run_dir / "ckpt"
+    tb_dir = run_dir / "tb"
+    print(f"运行名: {run_name}")
+    print(f"  产物目录: {run_dir}")
+    print(f"  模型: {model_out} | ckpt: {ckpt_dir} | tb: {tb_dir}")
 
     # ---- 模式判定 ----
     windows_mode = bool(args.train_windows_jsonl and args.val_windows_jsonl and args.data_root)
@@ -283,8 +380,9 @@ def main():
 
     # ---- 4. 训练 ----
     training_args = TrainingArguments(
-        output_dir=args.output_dir + "_ckpt",
-        logging_dir=args.output_dir + "_ckpt/runs",  # TensorBoard 事件文件目录（会自动建子目录）
+        output_dir=str(ckpt_dir),
+        logging_dir=str(tb_dir),           # TensorBoard 事件目录（每次运行独立）
+        run_name=run_name,                 # TensorBoard 里显示的名字
         per_device_train_batch_size=8,   # 单卡训练 batch
         per_device_eval_batch_size=8,    # 单卡评估 batch
         num_train_epochs=5,
@@ -312,12 +410,31 @@ def main():
     print("开始训练...")
     trainer.train()
 
-    # ---- 5. 保存最终模型 ----
-    os.makedirs(args.output_dir, exist_ok=True)
-    model.save_pretrained(args.output_dir)
-    extractor.save_pretrained(args.output_dir)
-    print(f"\n训练完成，模型已保存到: {args.output_dir}")
-    print(f"下一步: 把 service/configs/service_config.yaml 里的 model.model_dir 改成这个路径")
+    # ---- 5. 保存最终模型（最佳 checkpoint 权重已在 load_best_model_at_end 时载入）----
+    model_out.mkdir(parents=True, exist_ok=True)
+    model.save_pretrained(str(model_out))
+    extractor.save_pretrained(str(model_out))
+    print(f"\n训练完成，模型已保存到: {model_out}")
+
+    # ---- 6. test 集评估（test 全程不参与训练与选模，只用这一次）----
+    if args.test_windows_jsonl:
+        if not args.data_root:
+            raise ValueError("跑 test 评估需要同时提供 --data_root")
+        print("\n在 test 集上评估最终模型（只读盘加载，验证保存下来的权重）...")
+        metrics = evaluate_on_test(str(model_out), args.test_windows_jsonl, args.data_root)
+        metrics_path = run_dir / "test_metrics.json"
+        metrics_path.write_text(
+            json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print(f"  n={metrics['n_samples']} acc={metrics['accuracy']:.4f} "
+              f"fake_P={metrics['fake_precision']:.4f} fake_R={metrics['fake_recall']:.4f} "
+              f"fake_F1={metrics['fake_f1']:.4f}")
+        print(f"  混淆矩阵: {metrics['confusion']}")
+        print(f"  已写入: {metrics_path}")
+
+    print(f"\n产物目录: {run_dir}")
+    print(f"下一步: 把 service/configs/service_config.yaml 里的 model.model_dir 改成 {model_out}")
+    print(f"看曲线: tensorboard --logdir {args.runs_root} --port 6006")
 
 
 if __name__ == "__main__":
