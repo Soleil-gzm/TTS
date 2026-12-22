@@ -1,0 +1,37 @@
+# =============================================================================
+# baseline benchmark 配置：预训练 wav2vec2 在 test 集上的对照组
+#
+# 【用途】
+#   与 test_metrics.json（微调产物的训练后评估）对照，证明微调带来多少提升。
+#   数据与微调评估一致（同 808 个 1s 窗），结果可直接比较。
+#
+# 【运行】
+#   cd /home/zimeng/work/projects/TTS/service/benchmark
+#   python runner.py --config configs/benchmark_config_baseline.yaml
+#
+#   只看解析后的配置（不加载模型、不跑数据）：
+#   python runner.py --config configs/benchmark_config_baseline.yaml --print-config
+# =============================================================================
+
+# ---------------- 模型 ----------------
+model: wav2vec2
+# 预训练权重（baseline 固定用它，不要指向 runs/ 下的微调产物）
+model_dir: /home/zimeng/work/projects/TTS/models/deepfake-audio-detector-wav2vec2
+
+# ---------------- 窗口与取数 ----------------
+# windows 模式窗长由 jsonl 决定（1s），这里必须为 null，传 --window 会直接报错
+window_sec: null
+limit: null              # 每类别最多跑多少条；null = 全量
+category: mix            # fake / real / mix
+warmup: 3                # 尾部 N 条白跑不进日志，消化 CUDA 首次开销
+
+# ---------------- 数据路径（绝对路径，不做拼接） ----------------
+data_root: /home/zimeng/work/projects/TTS/dataset/data_cluster_set
+windows_jsonl: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/windows/test_windows.jsonl
+
+# ---------------- 日志 ----------------
+logs_root: /home/zimeng/work/projects/TTS/logs/benchmark_cluster
+project_root: /home/zimeng/work/projects/TTS   # 采集 git 信息用
+
+# ---------------- 备注（写入 run_meta.json） ----------------
+notes: "预训练 wav2vec2 baseline，test_windows 1s 窗"

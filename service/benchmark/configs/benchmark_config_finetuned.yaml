@@ -1,0 +1,45 @@
+# =============================================================================
+# 新模型（微调产物）benchmark 配置：windows 模式（1s 窗）
+#
+# 【用途】
+#   评估 models/runs/<run_name>/model 这份微调权重：
+#     val_windows.jsonl  → 标定判决阈值（配合 eval_thresholds.py）
+#     test_windows.jsonl → 锁定 θ 后跑一次出最终指标（禁止在 test 上调阈值）
+#
+# 【运行】
+#   cd /home/zimeng/work/projects/TTS/service/benchmark
+#   python runner.py --config configs/benchmark_config_finetuned.yaml
+#
+#   只看解析后的配置（不加载模型、不跑数据）：
+#   python runner.py --config configs/benchmark_config_finetuned.yaml --print-config
+#
+#   临时换模型目录（不改 yaml）：
+#   python runner.py --config configs/benchmark_config_finetuned.yaml \
+#       --model-dir /home/zimeng/work/projects/TTS/models/runs/<run_name>/model
+# =============================================================================
+
+# ---------------- 模型 ----------------
+model: wav2vec2
+# 本次要评估的微调产物：每次训练后改这一行（训练脚本产物在 models/runs/<run_name>/model）
+model_dir: /home/zimeng/work/projects/TTS/models/runs/lr3e-4_ep2_bs8_20261222_165015/model
+
+# ---------------- 窗口与取数 ----------------
+# windows 模式窗长由 jsonl 决定（1s），这里必须为 null，传 --window 会直接报错
+window_sec: null
+limit: null              # 每类别最多跑多少条；null = 全量
+category: mix            # fake / real / mix
+warmup: 3                # 尾部 N 条白跑不进日志，消化 CUDA 首次开销
+
+# ---------------- 数据路径（绝对路径，不做拼接） ----------------
+data_root: /home/zimeng/work/projects/TTS/dataset/data_cluster_set
+# 默认 val：用于标定阈值
+# windows_jsonl: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/windows/val_windows.jsonl
+# 最终评估改成 test（test 只跑一次，不参与阈值选择）
+windows_jsonl: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/windows/test_windows.jsonl
+
+# ---------------- 日志 ----------------
+logs_root: /home/zimeng/work/projects/TTS/logs/benchmark_cluster
+project_root: /home/zimeng/work/projects/TTS   # 采集 git 信息用
+
+# ---------------- 备注（写入 run_meta.json） ----------------
+notes: "微调模型，val 集标定阈值"
