@@ -166,6 +166,12 @@ class LogWriter:
             "num_errors": num_errors,
             "accuracy": accuracy,
             "roc_auc": auc,
+            # 以下均为 fake（正类）口径，与训练侧 test_metrics.json 字段名保持一致
+            "fake_precision": round(m["precision"], 4),  # 报警里真 fake 的占比
+            "fake_recall": round(m["recall"], 4),        # 真 fake 里被抓到的占比
+            "fake_f1": round(m["f1"], 4),
+            "fpr": round(m["fpr"], 6),                   # 真人被误判成 fake 的比例
+            "balanced_accuracy": round(m["balanced_accuracy"], 4),
             "confusion_matrix": {"TP": tp, "FN": fn, "FP": fp, "TN": tn},
             "phase_stats_ms": {
                 "t_load": _stats("t_load_ms"),
@@ -197,6 +203,8 @@ class LogWriter:
               f"{f', 错误={num_errors}' if num_errors else ''}")
         print(f"  准确率: {accuracy:.4f}")
         print(f"  AUC: {auc if auc is not None else f'未计算（{auc_note}）'}")
+        print(f"  fake: P={m['precision']:.4f} R={m['recall']:.4f} F1={m['f1']:.4f} "
+              f"| FPR={m['fpr']:.4f}")
         print(f"  混淆矩阵: TP={tp} FN={fn} FP={fp} TN={tn}")
         print(f"  日志目录: {self.run_dir}")
         print(f"{'='*60}")
