@@ -21,8 +21,7 @@
       --train_windows_jsonl ../dataset/data_cluster_set/windows/train_windows.jsonl \
       --val_windows_jsonl   ../dataset/data_cluster_set/windows/val_windows.jsonl \
       --test_windows_jsonl  ../dataset/data_cluster_set/windows/test_windows.jsonl \
-      --data_root ../dataset/data_cluster_set \
-      --run_name lr5e5_ep3
+      --data_root ../dataset/data_cluster_set
 
 产物布局（每次运行独立目录，不会互相覆盖）：
   <runs_root>/<run_name>/model/              最终模型（service_config 指向这里）
@@ -30,8 +29,11 @@
                         /tb/                 TensorBoard 事件
                         /test_metrics.json   test 集指标
 
-  训练超参（epochs / batch_size / lr / warmup / 策略等）直接改 main() 里的
-  TrainingArguments，不走命令行。
+  run_name 默认由实际超参自动生成：lr3e-5_ep2_bs8_<时间戳>
+  想自定义就加 --run_name xxx（同名目录已存在会直接报错）
+
+  训练超参统一改文件顶部的 NUM_EPOCHS / BATCH_SIZE / LR / EVAL_STEPS，
+  不走命令行，run 名也会跟着自动变。
 """
 import argparse
 import json
@@ -56,6 +58,28 @@ LABEL2ID = {"fake": 0, "real": 1}
 SR = 16000
 WIN = 16000   # 1 秒窗口（与原训练一致，不要改）
 HOP = 8000    # 0.5 秒步长（窗口重叠 50%）
+
+# ---------------- 训练超参（唯一来源）----------------
+# run 名与 TrainingArguments 都取自这里，保证"目录名"和"实际配置"永远一致。
+# lr=1e-4 / 5 epoch 会把模型打崩（train loss 与 eval loss 同步升到 ln2），别调回去。
+NUM_EPOCHS = 2
+BATCH_SIZE = 8
+LR = 3e-5
+EVAL_STEPS = 50   # eval 与 save 共用同一间隔，避免最优点不是存盘点而被跳过
+
+
+def format_lr(lr: float) -> str:
+    """把学习率压成短名：3e-05 → '3e-5'，1e-04 → '1e-4'。"""
+    return f"{lr:.0e}".replace("e-0", "e-")
+
+
+def make_run_name(lr: float, epochs: int, batch_size: int) -> str:
+    """由实际超参生成 run 名，如 lr3e-5_ep2_bs8_20261222_134501。
+
+    追加时间戳保证同名配置可重复跑（对比 seed / 数据版本）时不撞目录。
+    """
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return f"lr{format_lr(lr)}_ep{epochs}_bs{batch_size}_{stamp}"
 
 
 def load_jsonl(path: str) -> list[dict]:
@@ -305,7 +329,8 @@ def main():
     args = ap.parse_args()
 
     # ---- 0. 运行目录（每次运行独立，已存在直接报错，绝不静默覆盖）----
-    run_name = args.run_name or datetime.now().strftime("%Y%m%d_%H%M%S")
+    # 不传 --run_name 时按实际超参自动命名，避免名字和配置对不上
+    run_name = args.run_name or make_run_name(LR, NUM_EPOCHS, BATCH_SIZE)
     run_dir = Path(args.runs_root) / run_name
     if run_dir.exists():
         raise FileExistsError(f"运行目录已存在，拒绝覆盖: {run_dir}（换一个 --run_name）")
@@ -313,6 +338,7 @@ def main():
     ckpt_dir = run_dir / "ckpt"
     tb_dir = run_dir / "tb"
     print(f"运行名: {run_name}")
+    print(f"  超参: lr={LR:g} epochs={NUM_EPOCHS} batch={BATCH_SIZE} eval/save_steps={EVAL_STEPS}")
     print(f"  产物目录: {run_dir}")
     print(f"  模型: {model_out} | ckpt: {ckpt_dir} | tb: {tb_dir}")
 
@@ -383,15 +409,17 @@ def main():
         output_dir=str(ckpt_dir),
         logging_dir=str(tb_dir),           # TensorBoard 事件目录（每次运行独立）
         run_name=run_name,                 # TensorBoard 里显示的名字
-        per_device_train_batch_size=8,   # 单卡训练 batch
-        per_device_eval_batch_size=8,    # 单卡评估 batch
-        num_train_epochs=5,
-        learning_rate=1e-4,
+        per_device_train_batch_size=BATCH_SIZE,   # 单卡训练 batch
+        per_device_eval_batch_size=BATCH_SIZE,    # 单卡评估 batch
+        num_train_epochs=NUM_EPOCHS,
+        learning_rate=LR,
         warmup_ratio=0.1,              # 前 10% 步数线性预热，避免前期大 lr 破坏预训练权重
         fp16=torch.cuda.is_available(),
         evaluation_strategy="steps",   # transformers 4.40 用 evaluation_strategy
-        eval_steps=50,                 # 每 50 step 验证一次
+        eval_steps=EVAL_STEPS,         # 每 N step 验证一次
         save_strategy="steps",         # 必须与 evaluation_strategy 一致，否则 load_best_model_at_end 报错
+        save_steps=EVAL_STEPS,         # 与 eval 对齐：否则最优点不是存盘点，会被 load_best_model_at_end 跳过
+        save_only_model=True,          # 只存权重（380MB），不存 optimizer（+723MB）
         save_total_limit=1,            # 只保留最新 checkpoint（最佳 checkpoint 由 Trainer 保护）
         load_best_model_at_end=True,
         metric_for_best_model="eval_loss",
