@@ -1,0 +1,17 @@
+# 集群数据 (1s窗) benchmark baseline — windows 模式
+# 窗长由 06 滑窗切分的 jsonl 决定（1s），不接受 --window 覆盖
+
+model: wav2vec2
+
+window_sec: null
+limit: null
+warmup: 3
+
+# windows 模式：06 产出的 jsonl + data_root
+windows_jsonl: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/windows/test_windows.jsonl
+data_root: /home/zimeng/work/projects/TTS/dataset/data_cluster_set
+
+logs_root: /home/zimeng/work/projects/TTS/logs/benchmark_cluster
+project_root: /home/zimeng/work/projects/TTS
+
+notes: "集群数据 test_windows (1s窗) + wav2vec2 baseline"

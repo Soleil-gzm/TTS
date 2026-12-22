@@ -1,0 +1,20 @@
+# fake_tts (notebook 原始数据) benchmark baseline 配置
+# 目的：在 fake_tts 数据上跑 wav2vec2 模型，验证模型是否能识别这批 TTS 语音
+# 对比：dataset/fake_tts 是当初 notebook 里跑出 AUC>0.9 的数据
+
+model: wav2vec2
+
+window_sec: 4.0
+limit: null
+warmup: 3
+
+manifest_fake: /home/zimeng/work/projects/TTS/dataset/fake_tts/manifest_fake_webrtcvad.jsonl
+manifest_real: /home/zimeng/work/projects/TTS/dataset/tts/manifest_real_webrtcvad.jsonl
+
+wav_dir_fake: /home/zimeng/work/projects/TTS/dataset/fake_tts/fake
+wav_dir_real: /home/zimeng/work/projects/TTS/dataset/tts/real_tts
+
+logs_root: /home/zimeng/work/projects/TTS/logs/benchmark_notebook_baseline
+project_root: /home/zimeng/work/projects/TTS
+
+notes: "notebook 原始 fake_tts 数据 + wav2vec2 模型 baseline"

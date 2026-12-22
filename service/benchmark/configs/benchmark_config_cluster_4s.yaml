@@ -1,0 +1,19 @@
+# 集群数据 (4s窗) benchmark — manifest 模式
+# 从每个文件开头读 4s，对比 1s窗 的效果
+
+model: wav2vec2
+
+window_sec: 4.0
+limit: null
+warmup: 3
+
+manifest_fake: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/manifests/test_fake_4s.jsonl
+manifest_real: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/manifests/test_real_4s.jsonl
+
+wav_dir_fake: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/test/fake
+wav_dir_real: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/test/real
+
+logs_root: /home/zimeng/work/projects/TTS/logs/benchmark_cluster
+project_root: /home/zimeng/work/projects/TTS
+
+notes: "集群数据 test (4s窗, 从开头读) + wav2vec2，对比1s窗"
