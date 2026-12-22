@@ -19,7 +19,9 @@
 约定：
   - 正类 = fake（TTS / AI 合成），对应 FAKE_ID=0；负类 = real，对应 REAL_ID=1
   - 字符串标签 "fake"/"real" 会自动映射成 0/1；
-    其它任何值（拼写错误、3 类标签、None）直接抛 ValueError，不静默归类
+    其它任何值（拼写错误、3 类标签、None、bool）直接抛 ValueError，不静默归类。
+    bool 特意拒绝：它是 int 的子类，True→1(real) / False→0(fake) 的隐式转换
+    与"True=是 fake"的直觉相反，静默放行会把整套指标反转且不报错
   - 分数 = fake 概率（softmax 的 fake 列）；score >= threshold 判为 fake，
     与适配器的 decision_score 口径一致
 """
@@ -49,7 +51,8 @@ def to_binary_labels(labels) -> np.ndarray:
             else:
                 bad.append(v)
         elif isinstance(v, (bool, np.bool_)):
-            out.append(int(v))
+            # 不转换：True/False 与 fake/real 没有公认对应关系，静默转换必然埋雷
+            bad.append(repr(v))
         elif isinstance(v, (int, np.integer)):
             if int(v) in (FAKE_ID, REAL_ID):
                 out.append(int(v))
@@ -61,6 +64,7 @@ def to_binary_labels(labels) -> np.ndarray:
         raise ValueError(
             f"标签只允许 'fake'/'real' 或 {FAKE_ID}/{REAL_ID}，发现非法值: {sorted(set(bad))}。"
             f"请检查 manifest 是否存在拼写错误或未支持的类别。"
+            f"（bool 同样不接受：True 与 fake 的对应关系有歧义，请显式传 'fake'/'real' 或 {FAKE_ID}/{REAL_ID}）"
         )
     return np.asarray(out, dtype=int)
 

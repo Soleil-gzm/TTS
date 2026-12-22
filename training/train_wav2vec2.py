@@ -53,8 +53,15 @@ from transformers import (
 )
 
 # 指标计算与 service 侧共用同一份实现（service/metrics.py），避免口径不一致
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "service"))
-from metrics import metrics_from_scores  # noqa: E402
+_SERVICE_DIR = Path(__file__).resolve().parent.parent / "service"
+if not (_SERVICE_DIR / "metrics.py").exists():
+    raise ImportError(
+        f"找不到公共指标模块 {_SERVICE_DIR / 'metrics.py'}："
+        f"training/ 与 service/ 必须位于同一项目根下并保持平级。"
+        f"当前脚本位置: {Path(__file__).resolve()}"
+    )
+sys.path.insert(0, str(_SERVICE_DIR))
+from metrics import metrics_from_scores, roc_auc  # noqa: E402
 
 # 与原模型 config.json 严格对齐：0=fake, 1=real
 ID2LABEL = {0: "fake", 1: "real"}
@@ -283,12 +290,15 @@ def evaluate_on_test(
     # labels 已是模型 config 的坐标系（0=fake / 1=real），与 metrics.FAKE_ID 一致，
     # 直接传，不需要翻转
     m = metrics_from_scores(labels, probs, threshold)
+    # 与阈值无关的整体区分能力：阈值扫描前就能看出"模型是否真学到了差异"
+    auc = roc_auc(labels, probs)
 
     return {
         "model_dir": str(model_dir),
         "test_windows_jsonl": str(test_windows_jsonl),
         "threshold": threshold,
         "n_samples": m["n"],
+        "roc_auc": auc,
         "accuracy": m["accuracy"],
         "fake_precision": m["precision"],
         "fake_recall": m["recall"],
@@ -452,7 +462,8 @@ def main():
         metrics_path.write_text(
             json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        print(f"  n={metrics['n_samples']} acc={metrics['accuracy']:.4f} "
+        print(f"  n={metrics['n_samples']} AUC={metrics['roc_auc']:.4f} "
+              f"acc={metrics['accuracy']:.4f} "
               f"fake_P={metrics['fake_precision']:.4f} fake_R={metrics['fake_recall']:.4f} "
               f"fake_F1={metrics['fake_f1']:.4f}")
         print(f"  混淆矩阵: {metrics['confusion']}")
