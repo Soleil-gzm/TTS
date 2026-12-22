@@ -14,6 +14,8 @@ from pathlib import Path
 
 import numpy as np
 
+from metrics import metrics_from_preds, per_label_accuracy
+
 DEFAULT_LOGS_ROOT = Path("/home/zimeng/work/projects/TTS/logs/benchmark")
 DEFAULT_PROJECT_ROOT = Path("/home/zimeng/work/projects/TTS")
 
@@ -114,20 +116,15 @@ class LogWriter:
                 "max": round(float(arr.max()), 2),
             }
 
-        correct = sum(1 for s in ok if s.get("correct"))
-        accuracy = round(correct / len(ok), 4) if ok else 0.0
+        # 准确率 / 混淆矩阵 / 分标签准确率：统一走 service/metrics.py，
+        # 只对有效样本统计（推理失败的条目已在 ok 里被过滤掉）
+        labels = [s["gt_label"] for s in ok]
+        preds = [s["pred_label"] for s in ok]
+        m = metrics_from_preds(labels, preds)
+        accuracy = round(m["accuracy"], 4)
 
-        # 混淆矩阵（只对有效样本）
-        tp = sum(1 for s in ok if s["gt_label"] == "fake" and s["pred_label"] == "fake")
-        fn = sum(1 for s in ok if s["gt_label"] == "fake" and s["pred_label"] == "real")
-        fp = sum(1 for s in ok if s["gt_label"] == "real" and s["pred_label"] == "fake")
-        tn = sum(1 for s in ok if s["gt_label"] == "real" and s["pred_label"] == "real")
-
-        # 分标签准确率用 ok 里的分母，不用传入的 fake_count/real_count
-        fake_ok = sum(1 for s in ok if s["gt_label"] == "fake")
-        real_ok = sum(1 for s in ok if s["gt_label"] == "real")
-        fake_correct = sum(1 for s in ok if s["gt_label"] == "fake" and s["correct"])
-        real_correct = sum(1 for s in ok if s["gt_label"] == "real" and s["correct"])
+        tp, fn, fp, tn = m["tp"], m["fn"], m["fp"], m["tn"]
+        per_label = per_label_accuracy(labels, preds)
 
         # raw_score 分布（按真值标签分组，用于校准阈值）
         fake_raw = [s["raw_score"] for s in ok
@@ -160,8 +157,8 @@ class LogWriter:
                 "t_total": _stats("t_total_ms"),
             },
             "per_label_accuracy": {
-                "fake": round(fake_correct / fake_ok, 4) if fake_ok else 0,
-                "real": round(real_correct / real_ok, 4) if real_ok else 0,
+                "fake": round(per_label["fake"], 4),
+                "real": round(per_label["real"], 4),
             },
             "raw_score_distribution": {
                 "fake": _raw_stats(fake_raw),

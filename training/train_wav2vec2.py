@@ -37,6 +37,7 @@
 """
 import argparse
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -51,6 +52,10 @@ from transformers import (
     TrainingArguments,
 )
 
+# 指标计算与 service 侧共用同一份实现（service/metrics.py），避免口径不一致
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "service"))
+from metrics import metrics_from_scores  # noqa: E402
+
 # 与原模型 config.json 严格对齐：0=fake, 1=real
 ID2LABEL = {0: "fake", 1: "real"}
 LABEL2ID = {"fake": 0, "real": 1}
@@ -64,7 +69,7 @@ HOP = 8000    # 0.5 秒步长（窗口重叠 50%）
 # lr=1e-4 / 5 epoch 会把模型打崩（train loss 与 eval loss 同步升到 ln2），别调回去。
 NUM_EPOCHS = 2
 BATCH_SIZE = 8
-LR = 3e-5
+LR = 1e-5
 EVAL_STEPS = 50   # eval 与 save 共用同一间隔，避免最优点不是存盘点而被跳过
 
 
@@ -274,28 +279,21 @@ def evaluate_on_test(
 
     probs = np.asarray(probs)
     labels = np.asarray(labels)
-    fake, real = LABEL2ID["fake"], LABEL2ID["real"]
-    preds = np.where(probs >= threshold, fake, real)
 
-    tp = int(((preds == fake) & (labels == fake)).sum())
-    fn = int(((preds == real) & (labels == fake)).sum())
-    fp = int(((preds == fake) & (labels == real)).sum())
-    tn = int(((preds == real) & (labels == real)).sum())
-
-    precision = tp / (tp + fp) if tp + fp else 0.0
-    recall = tp / (tp + fn) if tp + fn else 0.0
-    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    # labels 已是模型 config 的坐标系（0=fake / 1=real），与 metrics.FAKE_ID 一致，
+    # 直接传，不需要翻转
+    m = metrics_from_scores(labels, probs, threshold)
 
     return {
         "model_dir": str(model_dir),
         "test_windows_jsonl": str(test_windows_jsonl),
         "threshold": threshold,
-        "n_samples": int(len(labels)),
-        "accuracy": float((preds == labels).mean()),
-        "fake_precision": precision,
-        "fake_recall": recall,
-        "fake_f1": f1,
-        "confusion": {"tp": tp, "fp": fp, "fn": fn, "tn": tn},
+        "n_samples": m["n"],
+        "accuracy": m["accuracy"],
+        "fake_precision": m["precision"],
+        "fake_recall": m["recall"],
+        "fake_f1": m["f1"],
+        "confusion": {"tp": m["tp"], "fp": m["fp"], "fn": m["fn"], "tn": m["tn"]},
     }
 
 

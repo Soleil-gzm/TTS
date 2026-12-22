@@ -24,11 +24,14 @@
 import argparse
 import csv
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 
-_VALID_LABELS = ("fake", "real")
+# 让 benchmark 能 import service 下的公共模块
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from metrics import FAKE_ID, REAL_ID, metrics_from_scores, roc_auc, to_binary_labels  # noqa: E402
 
 
 def load_samples(run_dir: str | None, sample_files: list[str]) -> list[dict]:
@@ -57,43 +60,17 @@ def load_samples(run_dir: str | None, sample_files: list[str]) -> list[dict]:
     return rows
 
 
-def compute_auc(labels: np.ndarray, probs: np.ndarray) -> float:
-    """手写 ROC-AUC（不依赖 sklearn）。labels: 1=fake, 0=real。
-
-    要求两类都存在——单类时 AUC 无定义，直接抛错而不是返回 nan。
-    """
-    pos = probs[labels == 1]
-    neg = probs[labels == 0]
-    if len(pos) == 0:
-        raise ValueError(f"AUC 需要至少 1 条 fake 样本，当前 0 条")
-    if len(neg) == 0:
-        raise ValueError(f"AUC 需要至少 1 条 real 样本，当前 0 条")
-    # 每对 (pos, neg)：pos 得分 > neg 得分记 1，相等记 0.5
-    wins = 0.0
-    for p in pos:
-        wins += np.sum(p > neg) + 0.5 * np.sum(p == neg)
-    return wins / (len(pos) * len(neg))
-
-
 def evaluate_at_threshold(labels: np.ndarray, probs: np.ndarray, theta: float) -> dict:
-    """在指定阈值 θ 下算混淆矩阵和指标。"""
-    preds = (probs >= theta).astype(int)   # 1 = 判为 fake
-
-    tp = int(np.sum((preds == 1) & (labels == 1)))
-    fn = int(np.sum((preds == 0) & (labels == 1)))
-    fp = int(np.sum((preds == 1) & (labels == 0)))
-    tn = int(np.sum((preds == 0) & (labels == 0)))
-
-    recall = tp / (tp + fn) if (tp + fn) else 0.0           # 真 TTS 被抓到的比例
-    precision = tp / (tp + fp) if (tp + fp) else 0.0       # 报警中真 TTS 占比
-    fpr = fp / (fp + tn) if (fp + tn) else 0.0               # 真人被冤枉的比例
-    f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
-    accuracy = (tp + tn) / (tp + fn + fp + tn)
-
+    """在指定阈值 θ 下算混淆矩阵和指标（委托 service/metrics.py，保持全项目同一口径）。"""
+    m = metrics_from_scores(labels, probs, theta)
     return {
-        "theta": theta, "TP": tp, "FN": fn, "FP": fp, "TN": tn,
-        "recall": round(recall, 4), "precision": round(precision, 4),
-        "fpr": round(fpr, 6), "f1": round(f1, 4), "accuracy": round(accuracy, 4),
+        "theta": theta,
+        "TP": m["tp"], "FN": m["fn"], "FP": m["fp"], "TN": m["tn"],
+        "recall": round(m["recall"], 4),        # 真 TTS 被抓到的比例
+        "precision": round(m["precision"], 4),  # 报警中真 TTS 占比
+        "fpr": round(m["fpr"], 6),              # 真人被冤枉的比例
+        "f1": round(m["f1"], 4),
+        "accuracy": round(m["accuracy"], 4),
     }
 
 
@@ -117,22 +94,17 @@ def main():
     print(f"读到 {len(rows)} 条样本")
 
     # ---- 组装 labels / probs（白名单校验：非法标签直接报错，禁止静默归 real）----
-    bad = {r["gt_label"] for r in rows if r["gt_label"] not in _VALID_LABELS}
-    if bad:
-        raise ValueError(
-            f"gt_label 只允许 {_VALID_LABELS}，发现非法标签: {bad}。"
-            f"请检查 manifest 是否有拼写错误或非 fake/real 类别。"
-        )
-    labels = np.array([1 if r["gt_label"] == "fake" else 0 for r in rows])
+    # ---- 组装 labels / probs（非法标签由 metrics.to_binary_labels 直接报错，不静默归 real）----
+    labels = to_binary_labels([r["gt_label"] for r in rows])
     probs = np.array([float(r["fake_prob"]) for r in rows])
 
-    n_fake = int((labels == 1).sum())
-    n_real = int((labels == 0).sum())
+    n_fake = int((labels == FAKE_ID).sum())
+    n_real = int((labels == REAL_ID).sum())
     print(f"  真 TTS (fake): {n_fake} 条")
     print(f"  真人   (real): {n_real} 条")
 
     # ---- 模型整体质量（与阈值无关）----
-    auc = compute_auc(labels, probs)
+    auc = roc_auc(labels, probs)
     print(f"\nROC-AUC（整体区分能力，1.0=完美）: {auc:.4f}")
 
     # ---- 逐阈值扫描 ----
