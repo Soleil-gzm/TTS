@@ -19,6 +19,7 @@ _VALID_CATEGORIES = ("fake", "real", "mix")
 class BenchmarkConfig:
     """一次 benchmark 运行的全部参数（解析后）。"""
     model: str
+    model_dir: str | None     # 模型目录；None = 用适配器内置默认
     window_sec: float | None    # manifest 模式必填；windows 模式由 jsonl 派生
     limit: int | None
     category: str
@@ -41,6 +42,8 @@ class BenchmarkConfig:
         # ---- 严格校验：参数不匹配直接报错，禁止静默通过 ----
         if self.model not in _VALID_MODELS:
             raise ValueError(f"未知 model: {self.model}，可选: {_VALID_MODELS}")
+        if self.model_dir is not None and not Path(self.model_dir).is_dir():
+            raise FileNotFoundError(f"model_dir 不存在或不是目录: {self.model_dir}")
         if self.category not in _VALID_CATEGORIES:
             raise ValueError(f"未知 category: {self.category}，可选: {_VALID_CATEGORIES}")
         if self.window_sec is not None and self.window_sec <= 0:
@@ -110,6 +113,8 @@ def load_config(
     try:
         return BenchmarkConfig(
             model=raw["model"],
+            # 模型目录：yaml 里写 model_dir 决定实际加载哪份权重；不写则用适配器默认
+            model_dir=raw.get("model_dir"),
             # window_sec 不再给默认值；manifest 模式必须显式提供，windows 模式可 None
             window_sec=raw.get("window_sec"),
             limit=raw.get("limit"),

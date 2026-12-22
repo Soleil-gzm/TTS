@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from metrics import metrics_from_preds, per_label_accuracy
+from metrics import metrics_from_preds, per_label_accuracy, roc_auc
 
 DEFAULT_LOGS_ROOT = Path("/home/zimeng/work/projects/TTS/logs/benchmark")
 DEFAULT_PROJECT_ROOT = Path("/home/zimeng/work/projects/TTS")
@@ -132,6 +132,22 @@ class LogWriter:
         real_raw = [s["raw_score"] for s in ok
                     if s["gt_label"] == "real" and s.get("raw_score") is not None]
 
+        # ROC-AUC：与阈值无关的整体区分能力，统一走 metrics.roc_auc（正类=fake）。
+        # 只统计同时有 gt_label 和 fake_prob 的样本；单类运行（category=fake/real）
+        # 时 AUC 无定义，写 null 并附原因，不静默填 0 也不中断运行。
+        scored = [(s["gt_label"], s["fake_prob"]) for s in ok
+                  if s.get("fake_prob") is not None]
+        auc: float | None = None
+        auc_note: str | None = None
+        if not scored:
+            auc_note = "没有任何样本带 fake_prob，无法计算 AUC"
+        else:
+            try:
+                auc = round(roc_auc([x[0] for x in scored],
+                                    [x[1] for x in scored]), 4)
+            except ValueError as e:
+                auc_note = str(e)
+
         def _raw_stats(vals: list[float]) -> dict:
             if not vals:
                 return {"count": 0, "min": 0, "mean": 0, "max": 0, "p10": 0, "p90": 0}
@@ -149,6 +165,7 @@ class LogWriter:
             "num_samples": len(ok),
             "num_errors": num_errors,
             "accuracy": accuracy,
+            "roc_auc": auc,
             "confusion_matrix": {"TP": tp, "FN": fn, "FP": fp, "TN": tn},
             "phase_stats_ms": {
                 "t_load": _stats("t_load_ms"),
@@ -165,6 +182,8 @@ class LogWriter:
                 "real": _raw_stats(real_raw),
             },
         }
+        if auc_note:
+            summary["roc_auc_note"] = auc_note   # AUC 缺失时给出明确原因
 
         # ---- 写文件 ----
         with open(self.run_dir / "run_meta.json", "w", encoding="utf-8") as f:
@@ -177,6 +196,7 @@ class LogWriter:
         print(f"  样本数: {len(ok)} (fake={fake_count}, real={real_count})"
               f"{f', 错误={num_errors}' if num_errors else ''}")
         print(f"  准确率: {accuracy:.4f}")
+        print(f"  AUC: {auc if auc is not None else f'未计算（{auc_note}）'}")
         print(f"  混淆矩阵: TP={tp} FN={fn} FP={fp} TN={tn}")
         print(f"  日志目录: {self.run_dir}")
         print(f"{'='*60}")

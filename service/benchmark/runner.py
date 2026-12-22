@@ -35,16 +35,22 @@ from benchmark.manifest_loader import load_all_samples, load_window_manifest
 from benchmark.log_writer import LogWriter
 
 
-def get_adapter(model_name: str):
-    """根据模型名加载适配器。"""
+def get_adapter(model_name: str, model_dir: str | None = None):
+    """根据模型名加载适配器；model_dir 来自 yaml / CLI。
+
+    model_dir 为 None 时退回适配器内置默认目录（仅兼容旧配置），
+    正常情况下应由配置显式指定，避免"跑了半天其实测的是另一份权重"。
+    """
     if model_name == "wav2vec2":
         from adapters.wav2vec2_base import Wav2Vec2BaseAdapter
-        adapter = Wav2Vec2BaseAdapter()
+        adapter = (Wav2Vec2BaseAdapter() if model_dir is None
+                   else Wav2Vec2BaseAdapter(model_dir=model_dir))
         adapter.load()
         return adapter
     elif model_name == "ishiki":
         from adapters.ishiki_deepfake import IshikiDeepfakeAdapter
-        adapter = IshikiDeepfakeAdapter()
+        adapter = (IshikiDeepfakeAdapter() if model_dir is None
+                   else IshikiDeepfakeAdapter(model_dir=model_dir))
         adapter.load()
         return adapter
     else:
@@ -54,9 +60,9 @@ def get_adapter(model_name: str):
 def run_benchmark(cfg: BenchmarkConfig):
     """执行一次完整的 benchmark 运行。"""
     # ---- 1. 加载模型 ----
-    print(f"加载模型: {cfg.model}")
-    adapter = get_adapter(cfg.model)
-    print(f"模型加载完成: {adapter.name}")
+    print(f"加载模型: {cfg.model} (model_dir={cfg.model_dir or '适配器默认'})")
+    adapter = get_adapter(cfg.model, cfg.model_dir)
+    print(f"模型加载完成: {adapter.name} | 实际目录: {adapter.model_dir}")
 
     # ---- 2. 加载样本（按 mode 分流）----
     if cfg.mode == "windows":
@@ -206,6 +212,8 @@ def main():
                         help="yaml 配置路径；默认用 configs/benchmark_config.yaml")
     parser.add_argument("--model", choices=["wav2vec2", "ishiki"], default=None,
                         help="覆盖 yaml 里的 model")
+    parser.add_argument("--model-dir", type=str, default=None,
+                        help="覆盖 yaml 里的 model_dir（模型目录）")
     parser.add_argument("--window", type=float, default=None,
                         help="覆盖 yaml 里的 window_sec（秒）；manifest 模式生效，windows 模式传了会报错")
     parser.add_argument("--limit", type=int, default=None,
@@ -222,6 +230,7 @@ def main():
 
     cli_overrides = {
         "model": args.model,
+        "model_dir": args.model_dir,
         "window_sec": args.window,
         "limit": args.limit,
         "category": args.category,
@@ -236,6 +245,7 @@ def main():
         print("=== 生效配置 ===")
         print(json.dumps({
             "model": cfg.model,
+            "model_dir": cfg.model_dir,
             "mode": cfg.mode,
             "window_sec": cfg.window_sec,
             "limit": cfg.limit,
