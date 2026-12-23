@@ -13,6 +13,11 @@
 #   cd /home/zimeng/work/projects/TTS/service/preprocess
 #   python run_pipeline.py --input /path/to/raw_wav --output /path/to/dataset_out
 #
+#   python run_pipeline.py \
+#   --input /home/zimeng/work/projects/TTS/dataset/load_val/random_test \
+#   --output /home/zimeng/work/projects/TTS/dataset/load_val/random_test_ds \
+#   --config pipeline_random_test.yaml
+#
 # 【断点续跑 / 只跑某几步】
 #   python run_pipeline.py --input /path/to/raw_wav --output /path/to/dataset_out --from-step 4
 #   python run_pipeline.py --output /path/to/dataset_out --steps 6,7

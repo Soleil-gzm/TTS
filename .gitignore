@@ -18,6 +18,7 @@ dataset/data_left_no_ring/
 dataset/tts/
 dataset/data_left_no_ring_*/
 notes/
+dataset/random_test_ds/
 
 # ----------------------------
 # Python
