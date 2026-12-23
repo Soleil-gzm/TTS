@@ -31,11 +31,11 @@ category: mix            # fake / real / mix
 warmup: 3                # 尾部 N 条白跑不进日志，消化 CUDA 首次开销
 
 # ---------------- 数据路径（绝对路径，不做拼接） ----------------
-data_root: /home/zimeng/work/projects/TTS/dataset/data_cluster_set
+data_root: /home/zimeng/work/projects/TTS/dataset/random_test_ds/wav
 # 默认 val：用于标定阈值
 # windows_jsonl: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/windows/val_windows.jsonl
 # 最终评估改成 test（test 只跑一次，不参与阈值选择）
-windows_jsonl: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/windows/test_windows.jsonl
+windows_jsonl: /home/zimeng/work/projects/TTS/dataset/random_test_ds/manifests/test.jsonl
 
 # ---------------- 日志 ----------------
 logs_root: /home/zimeng/work/projects/TTS/logs/benchmark_cluster

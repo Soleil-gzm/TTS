@@ -1,7 +1,7 @@
 """wav2vec2 deepfake 检测微调脚本（基于 manifest 切分）。
 
 流程：
-  1. 读 prepare_splits.py 产出的 train.jsonl / val.jsonl
+  1. 读 07_split_dataset.py 产出的 train.jsonl / val.jsonl
      每行: {"file_name", "category", "duration_sec", "segments": [{start_sec, end_sec}, ...]}
   2. 对每条音频：从 VAD 有效语音段起点（segments[0].start_sec）开始滑窗切 1 秒
      → 避免切到静音/彩铃

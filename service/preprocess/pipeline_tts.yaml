@@ -1,0 +1,118 @@
+# =============================================================================
+# 通用音频预处理管线配置
+#
+# 只有这里定义"有哪些类别、怎么取数、怎么切分"，代码里不出现 fake/real。
+# 路径全部由命令行传入，换数据集不用改本文件（除类别定义与超参）。
+#
+# 【环境准备】（只需一次）
+#   conda activate tts-env
+#   pip install -r requirements.txt
+#   pip install torch==2.1.2 torchaudio==2.1.2 --index-url https://download.pytorch.org/whl/cu121
+#
+# 【全自动：01-06 依次执行，07 按下方比例切分】
+#   cd /home/zimeng/work/projects/TTS/service/preprocess
+#   python run_pipeline.py --input /path/to/raw_wav --output /path/to/dataset_out
+#
+#   python run_pipeline.py \
+#   --input /home/zimeng/work/projects/TTS/dataset/tts \
+#   --output /home/zimeng/work/projects/TTS/dataset/tts_ds \
+#   --config pipeline_tts.yaml
+#
+# 【断点续跑 / 只跑某几步】
+#   python run_pipeline.py --input /path/to/raw_wav --output /path/to/dataset_out --from-step 4
+#   python run_pipeline.py --output /path/to/dataset_out --steps 6,7
+#   python run_pipeline.py --input /path/to/raw_wav --output /path/to/dataset_out --dry-run
+#
+# 【单步调试】（只跑 03 及之后时可以省略 --input）
+#   python 03_label_speech.py --output /path/to/dataset_out --run
+#   python 04_cluster_speakers.py --output /path/to/dataset_out --run
+#   python 07_split_dataset.py --output /path/to/dataset_out --run
+#   # 查看某一步生效配置
+#   python 04_cluster_speakers.py --output /path/to/dataset_out --print-config
+#
+# 【产物】
+#   <out>/wav/<category>/**/*.wav              归一化后的 wav
+#   <out>/manifests/03_vad/manifest_*.jsonl    有效语音段
+#   <out>/manifests/04_cluster/cluster_tags.jsonl
+#   <out>/manifests/05_all.jsonl               统一清单
+#   <out>/manifests/06_windows.jsonl           候选窗
+#   <out>/manifests/{train,val,test}.jsonl     可直接训练 / 基准测试
+# =============================================================================
+
+
+# ---------------- 数据集与类别（唯一需要按数据集修改的地方） ----------------
+dataset:
+  sample_rate: 8000          # 03 期望采样率，不一致只会写 warnings（real_tts 是 24k）
+  categories:
+    fake:
+      raw_subdir: fake_tts               # 相对 --input 的子目录
+      # 自合成 TTS 数据没有 duration JSON：不配置 duration_json，配合 02 mode=none
+      label: 0                           # 必须与模型 id2label 对齐：0=fake
+    real:
+      raw_subdir: real_tts
+      label: 1                           # 1=real
+
+
+# ---------------- 01 拆声道：raw 立体声 wav -> 单声道 ----------------
+step_01_split:
+  enabled: true
+  channel: left              # left | right：拆出的哪个声道进入后续步骤
+
+
+# ---------------- 02 去响铃：按 JSON duration 从 wav 末尾往前保留 ----------------
+step_02_trim:
+  enabled: true
+  mode: none                 # 无 duration JSON，只把 wav 归位到 <out>/wav
+  key_field: recording       # JSON 里对应文件名的字段（mode=none 时不生效）
+  duration_field: duration   # JSON 里保留时长的字段（mode=none 时不生效）
+
+
+# ---------------- 03 打标签：webrtcvad 输出有效语音段 ----------------
+step_03_vad:
+  enabled: true
+  vad:
+    aggressiveness: 2     # 0~3，越大越严格
+    frame_ms: 30          # 仅支持 10/20/30
+    min_seg_ms: 200       # 短于该值的段丢弃
+    min_silence_merge_ms: 300  # 两段间隔小于该值则合并
+    pad_ms: 40            # 段前后保护边
+
+
+# ---------------- 04 聚类：ECAPA-TDNN 说话人 embedding + KMeans ----------------
+# 只打 cluster_tag，不抽样；数量控制全部交给 07
+step_04_cluster:
+  enabled: true
+  ecapa_model_dir: /home/zimeng/work/projects/TTS/models/spkrec-ecapa-voxceleb
+  k_fixed: 2                # 全部样本只进 test，簇标签不参与切分，固定 K=2 省去扫描
+  k_range: [2, 20]          # 自动选 K 的扫描范围
+
+
+# ---------------- 05 汇总：合并各类别成统一清单 ----------------
+step_05_manifest:
+  enabled: true
+
+
+# ---------------- 06 滑窗：生成候选窗（只记 start/end，不物理切） ----------------
+step_06_window:
+  enabled: true
+  window_sec: 1.0           # 模型输入 1s
+  hop_sec: 0.5              # 最细 hop，val/test 在 07 里按 eval_hop 抽稀
+  min_speech_ratio: 0.5     # 窗内有效语音占比低于此值则丢弃
+  max_windows_per_wav: 10   # 每条 wav 最多保留多少个候选窗
+  seed: 42
+
+
+# ---------------- 07 切分：按 (category, cluster_tag) 分层切 train/val/test ----------------
+step_07_split:
+  enabled: true
+  ratios:                   # TTS 自合成数据全部作为测试集
+    train: 0.0
+    val: 0.0
+    test: 1.0
+  stratify_by: [category, cluster_tag]
+  eval_hop_sec: 1.0         # val/test 只保留对齐该网格的窗（1s 窗 + 1s hop = 无重叠）
+  per_split_cap:            # 每个 (category, split) 的窗数上限；null = 不限制
+    train: null
+    val: null
+    test: null
+  seed: 42
