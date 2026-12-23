@@ -1628,3 +1628,97 @@
 - 验证方式与结果（解决了吗）：**部分解决/未解决**。当前 `run_meta.json` 只有 `git_hash`，且 `git_dirty=true`，checkpoint 与数据已丢，无法复现。
 - 关联产物：各 `logs/benchmark_cluster/*/run_meta.json`
 - 可复用经验 & 面试话术：可复现的前提是"模型+数据+代码"三元组都能定位，只留 samples.jsonl 等于只留了结论。话术：「我们保留了一次评测的逐样本日志，但模型和数据集后来被清理了，结果这个 AUC=0.95 的结论谁也复现不了。教训是日志必须绑定 checkpoint hash 和数据指纹，重要 run 的产物要跟日志一起归档。」
+
+---
+
+## 2026-12-23 本次训练与指标重构会话新增（P-096 ~ P-102）
+
+### P-096｜train/eval loss 同步回到 ln(2)：不是过拟合，是高学习率把模型打崩
+- 日期：2026-12-23　阶段：训练　影响：高
+- 现象（遇到什么问题）：`models/runs/lr5e5_ep3` 实际使用 `lr=1e-4、5 epoch`。eval loss 在 step 1100 降到 0.1273，step 1200 突升到 0.9598；train loss 也从 step 1100 的 0.2237 升到 step 4600 的 0.6940，最终 eval loss 为 0.6918，几乎等于 `ln(2)=0.6931`。但保存模型在 test 上仍有 accuracy=0.9097、fake recall=0.9391。
+- 根因（为什么会这样）：train loss 与 eval loss 同步上升，不符合"训练集继续拟合、验证集变差"的普通过拟合特征；后段模型趋向对两类都输出约 0.5，交叉熵因此回到 ln(2)。结合 loss 在学习率仍处高位时突变，主因是过大学习率破坏已学好的参数区域，后续训练未能恢复。最终 test 指标尚可，是因为 `load_best_model_at_end` 回滚到了崩溃前的 checkpoint，而不是末轮模型仍然有效。该现象与 P-083 的"从头到尾学不动"不同：本次是先学会、后崩坏。
+- 候选方案（有哪些做法）：
+  1. 方案A：降低学习率、缩短 epoch，并保留 warmup。优点：直接针对失稳原因，训练成本还更低；缺点：需要重新观察曲线，学习率过低也可能欠拟合。
+  2. 方案B：保留较大学习率，只加 early stopping 或梯度裁剪。优点：能减小损失或抑制梯度尖峰；缺点：early stopping 只是少跑无效步骤，梯度裁剪也不能保证持续高学习率下参数不失稳，属于辅助手段。
+- 最终决策 & 理由（为什么选它）：选 A。先把学习率从 1e-4 降到 3e-5、epoch 收到 2，并保留 `warmup_ratio=0.1`；随后当前脚本的 `LR` 又调整为 1e-5。决定性因素是已有曲线证据指向优化失稳，而不是数据或标签问题。成立条件是新 run 的 train/eval loss 不再同步回升；1e-5 是否过保守，必须靠复跑判断。
+- 验证方式与结果（解决了吗）：用 TensorBoard `EventAccumulator` 导出完整 `train/loss` 与 `eval/loss`，确认崩溃区间和 ln(2) 终点；读取 checkpoint 与 test 指标，确认保存的是崩溃前权重。**部分解决**：旧 run 根因已定位，新超参已写入脚本，但尚未完成新一轮训练验证。
+- 关联产物：`training/train_wav2vec2.py`、`models/runs/lr5e5_ep3/tb/`、`models/runs/lr5e5_ep3/ckpt/`、`models/runs/lr5e5_ep3/test_metrics.json`
+- 可复用经验 & 面试话术：train loss 和 eval loss 一起回到 ln(2)，要优先怀疑模型退化，不要笼统归因于过拟合；best checkpoint 会掩盖训练后段已经崩掉的事实。话术：「我看到最终 test 指标不错，但没有直接收工，而是回看了训练曲线，发现 train/eval loss 后段一起回到 ln(2)。这说明模型后来退化成随机猜测，只是 best-checkpoint 回滚保住了崩溃前的权重，所以我把学习率和训练轮数都降下来重新验证。」
+
+### P-097｜eval_steps 与 save_steps 不对齐，真正的最低 loss 没资格成为 best checkpoint
+- 日期：2026-12-23　阶段：训练　影响：高
+- 现象（遇到什么问题）：同一次训练中，全曲线最低 eval loss 出现在 step 1100，为 0.1273；`trainer_state.json` 记录的 best 却是 step 1000，为 0.1713。step 1100 的更好权重最终没有保存下来。
+- 根因（为什么会这样）：当时 `eval_steps=50`，而 `save_steps` 未显式设置，实际按 500 步存盘。`load_best_model_at_end` 只在存盘点比较和记录 best，并不会把每个 eval 点都变成可恢复权重；step 1100 虽然评估更好，但不是存盘点，因此从未进入候选集合。事后也无法补选，因为该 checkpoint 没有落盘。
+- 候选方案（有哪些做法）：
+  1. 方案A：显式令 `save_steps=eval_steps`，每个评估点都存一份可回滚权重。优点：不会跳过最优评估点；缺点：写盘次数增加，需要控制单次体积和保留数量。
+  2. 方案B：把 eval 与 save 都放粗到 500 步或每个 epoch。优点：I/O 最少；缺点：选模粒度变粗，训练快速收敛时更容易错过峰值。
+  3. 方案C：训练结束后凭 TensorBoard 曲线回头挑 step。优点：看似灵活；缺点：未保存的 step 无法恢复，不能作为可靠机制。
+- 最终决策 & 理由（为什么选它）：选 A，设置 `EVAL_STEPS=50`，同时令 `save_steps=EVAL_STEPS`，并加 `save_only_model=True` 与 `save_total_limit=1` 控制磁盘成本。决定性因素是"最优评估点必须真实存在"，否则再细的 eval 曲线也只能看、不能选。
+- 验证方式与结果（解决了吗）：旧 run 的 eval 序列与 `best_model_checkpoint` 已交叉核对，确认漏选机制；脚本已完成修改并通过语法检查。**部分解决**：配置层面已修复，尚待新训练确认 best 能落在任意 50 步评估点。
+- 关联产物：`training/train_wav2vec2.py` 的 `EVAL_STEPS`、`save_steps`、`save_only_model`；`models/runs/lr5e5_ep3/ckpt/checkpoint-1000/trainer_state.json`
+- 可复用经验 & 面试话术：`load_best_model_at_end` 的名字容易让人误以为它在所有评估点里选，实际可选范围受 checkpoint 落盘频率限制。话术：「我们的最低 val loss 没被选中，不是比较逻辑错了，而是那个 step 根本没存模型。后来我把 eval/save 步长对齐，再用只保存权重和轮转数量限制控制 I/O，保证曲线上的每个候选点都能真正恢复。」
+
+### P-098｜手工 run 名与实际超参不一致，固定输出目录还带来覆盖风险
+- 日期：2026-12-23　阶段：训练　影响：中
+- 现象（遇到什么问题）：目录名叫 `lr5e5_ep3`，但脚本实际仍是 `learning_rate=1e-4、num_train_epochs=5`；只看目录名会得到错误的实验认知。原脚本的模型、checkpoint 和 TensorBoard 路径也由固定 `output_dir` 派生，多次实验缺少天然隔离，存在覆盖或曲线混杂风险。
+- 根因（为什么会这样）：run 名是独立手填字符串，与训练配置没有任何数据绑定；输出路径又是单一固定值。实验身份、超参来源和产物位置三者分离，靠人维持一致，迟早会失真。该问题会进一步放大 P-095 的不可复现风险。
+- 候选方案（有哪些做法）：
+  1. 方案A：继续手工指定 `--run_name`，靠命名规范约束。优点：实现最简单、名字自由；缺点：无法防止名字与真实配置不一致。
+  2. 方案B：从实际超参加时间戳自动生成 run 名，同时允许手工覆盖；同名目录直接报错。优点：可读、默认可追溯、重复运行不撞目录；缺点：只覆盖名字里编码的几个关键超参，不是完整配置快照。
+  3. 方案C：对完整训练配置做 hash 作为目录名。优点：任何配置变化都能区分；缺点：可读性差，小数据集下过度工程。
+- 最终决策 & 理由（为什么选它）：选 B。决定性因素是以最低维护成本消除"名字与实际配置漂移"，同时保留人工命名能力。产物统一为 `<runs_root>/<run_name>/{model,ckpt,tb,test_metrics.json}`；成立条件是 `NUM_EPOCHS/BATCH_SIZE/LR` 等常量确实是 `TrainingArguments` 的唯一来源。
+- 验证方式与结果（解决了吗）：命名函数已实测，例如曾生成 `lr3e-5_ep2_bs8_20261222_134924`；当前学习率改成 1e-5 后会自动变为 `lr1e-5_...`。脚本通过语法检查，目录已存在时走 `FileExistsError`。**已解决（实现与函数级验证）**，但尚未做两轮完整训练的产物隔离回归。
+- 关联产物：`training/train_wav2vec2.py` 的 `make_run_name()`、`format_lr()`、`--runs_root`、`--run_name`
+- 可复用经验 & 面试话术：实验名应尽量由配置生成，而不是再维护一份可能写错的元数据。话术：「我们发现目录名写 lr5e-5，实际却跑了 1e-4，问题不在训练，而在实验元数据靠手填。后来目录名直接读取训练函数使用的同一份常量，再加时间戳保证唯一；同名目录宁可报错，也不静默覆盖。」
+
+### P-099｜TensorBoard 显示 No dashboards：logdir 相对的是 TB 进程 cwd
+- 日期：2026-12-23　阶段：评测　影响：中
+- 现象（遇到什么问题）：训练已经运行并写入事件，TensorBoard 页面却显示 `No dashboards are active for the current data set`，页面上的 Log directory 为 `models/runs`。
+- 根因（为什么会这样）：TensorBoard 进程的工作目录是 `/home/zimeng/work/projects/TTS/training`，因此 `models/runs` 被解析为不存在的 `training/models/runs`；真实事件位于 `/home/zimeng/work/projects/TTS/models/runs/lr5e5_ep3/tb/`。事件文件当时已有 14KB，且包含 `loss` 标量，所以问题在读取路径，不在训练没写日志。
+- 候选方案（有哪些做法）：
+  1. 方案A：从 `training/` 启动时使用 `--logdir ../models/runs`。优点：改动最小；缺点：仍依赖操作者记住当前目录。
+  2. 方案B：始终传绝对路径 `--logdir /home/zimeng/work/projects/TTS/models/runs`。优点：不受启动目录影响，最稳；缺点：命令更长，跨机迁移要改路径。
+  3. 方案C：固定在仓库根目录启动 TensorBoard。优点：命令统一；缺点：与从 `training/` 启动训练的习惯需要配合。
+- 最终决策 & 理由（为什么选它）：一次性排查选 B，日常使用也可在 `training/` 下选 A；代码侧继续为每个 run 设置独立 `logging_dir=<run>/tb`。决定性因素是先消除 cwd 歧义，再靠 run 级目录隔离避免不同实验互相覆盖。
+- 验证方式与结果（解决了吗）：读取 `/proc/<tensorboard_pid>/cwd` 确认相对路径解析错误，并直接找到真实事件文件及标量。**已解决（根因与修复命令已确认）**；修正路径后历史数据可直接读取，无需重跑训练，但未保留页面复验截图。
+- 关联产物：`models/runs/lr5e5_ep3/tb/events.out.tfevents.*`、`training/train_wav2vec2.py` 的 `logging_dir`
+- 可复用经验 & 面试话术：TensorBoard 空页面先查进程 cwd 和事件文件，不要先怀疑训练没写日志。话术：「训练日志其实已经写了，但 TensorBoard 是从 training 目录启动的，相对 logdir 指到了不存在的目录。我用进程 cwd 和事件文件两边对上后，只改启动路径就恢复了历史曲线，没有浪费一次重训。」
+
+### P-100｜混淆矩阵和 P/R/F1 在三处各写一遍，指标口径缺少唯一来源
+- 日期：2026-12-23　阶段：指标　影响：中
+- 现象（遇到什么问题）：`training/train_wav2vec2.py::evaluate_on_test`、`service/benchmark/log_writer.py::finalize`、`service/benchmark/eval_thresholds.py` 分别实现了 TP/FN/FP/TN、accuracy、precision、recall、F1；输出字段还分别采用小写 `tp`、大写 `TP` 等不同形式。单次结果未必错误，但修复边界条件时要改多处，容易漏改。
+- 根因（为什么会这样）：训练评估、benchmark 汇总和阈值扫描是逐步长出来的本地逻辑，没有共享指标模块。重复的不只是几行公式，还包括标签合法性、零分母、长度不一致和单类 AUC 等边界语义。
+- 候选方案（有哪些做法）：
+  1. 方案A：保留三份实现，只补测试。优点：没有跨目录依赖；缺点：公式和边界条件仍可能漂移，长期维护成本最高。
+  2. 方案B：抽取 `service/metrics.py`，按"已有预测标签"和"只有 fake 分数"提供两个入口。优点：全项目统一口径，边界行为可集中验证；缺点：需要处理 import 路径，并证明重构前后结果一致。
+  3. 方案C：全面改用 sklearn。优点：实现成熟；缺点：增加依赖，且仍需统一项目标签语义和输出 schema。
+- 最终决策 & 理由（为什么选它）：选 B。决定性因素是当前只需要轻量 numpy 实现，真正要统一的是项目语义而不是引入大型依赖；对外 JSON/CSV 字段名保持不变，降低对历史产物的破坏。
+- 验证方式与结果（解决了吗）：用历史 benchmark `20261217_182737...` 核对 accuracy、混淆矩阵、分标签准确率一致；用 `20261217_182443...` 跑阈值扫描，得到 TP=42/FN=458/FP=80/TN=420、AUC=0.1958；训练侧重跑 test 评估与既有 `test_metrics.json` 一致。**已解决**。
+- 关联产物：`service/metrics.py`、`service/benchmark/log_writer.py`、`service/benchmark/eval_thresholds.py`、`training/train_wav2vec2.py`
+- 可复用经验 & 面试话术：抽公共指标模块的重点不是少写几行，而是把标签、分母、阈值和异常输入收敛成同一契约。话术：「同一个模型在训练脚本和 benchmark 里各算一套 P/R/F1，边界条件迟早不一致。我把它们收敛到一个 numpy 指标模块，并用历史逐样本日志做新旧结果逐位对账，而不是只靠人工读公式。」
+
+### P-101｜抽公共指标时把 0=fake 当成 1=fake，TP/FP 整体对调且不报错
+- 日期：2026-12-23　阶段：指标　影响：高
+- 现象（遇到什么问题）：公共模块第一次接入训练评估后，结果变成 `tp=46、fp=416、fn=319、tn=27`；历史正确结果是 `tp=416、fp=46、fn=27、tn=319`。accuracy 可以看起来仍有意义，但 fake 精确率、召回率及混淆矩阵语义已经错误。
+- 根因（为什么会这样）：模型 `config.json` 明确规定 `label2id={fake:0, real:1}`，训练脚本的 `LABEL2ID` 也沿用该坐标系；公共模块初版却按常见习惯把 1 当正类 fake。训练侧传入的是整数标签，不经过字符串映射，因此模块内部虽然自洽，跨模块组合后仍发生极性反转。这类错误不会抛异常，只能通过已知结果对账发现。与 P-069 的标签映射矛盾、P-090 的非法标签兜底属于同族问题。
+- 候选方案（有哪些做法）：
+  1. 方案A：公共模块继续用 1=fake，由训练脚本在调用前翻转标签。优点：符合常见"正类=1"习惯；缺点：项目内会长期存在两套坐标系，其他调用方仍可能漏翻转。
+  2. 方案B：一切按模型 config 为准，在公共模块定义 `FAKE_ID=0、REAL_ID=1`，所有计算和计数都引用常量。优点：项目只有一个权威坐标系，训练侧无需适配；缺点：阅读者要克服"正类通常为 1"的惯性。
+- 最终决策 & 理由（为什么选它）：选 B。决定性因素是模型 config 是标签语义的权威来源，公共模块不应另造标准；同时禁止裸写 0/1 判断，降低再次接反的概率。
+- 验证方式与结果（解决了吗）：修正后重跑训练侧 test 评估，恢复 accuracy=0.9097、fake precision=0.9004、fake recall=0.9391、fake F1=0.9193，混淆矩阵与历史记录完全一致；历史 benchmark 汇总和阈值扫描也再次核对一致。**已解决**。
+- 关联产物：`models/deepfake-audio-detector-wav2vec2/config.json`、`service/metrics.py`、`training/train_wav2vec2.py`、`service/benchmark/eval_thresholds.py`
+- 可复用经验 & 面试话术：重构指标时必须先统一标签坐标系，并用已知混淆矩阵做回归；单元内部自洽不代表跨模块正确。话术：「我们抽公共指标模块后，TP 和 FP 恰好整体对调，但没有报错。根因是模型规定 0=fake，而新模块默认 1=fake。最后以模型 config 为唯一标准，用 FAKE_ID/REAL_ID 常量替代裸数字，并拿历史结果逐位对账。」
+
+### P-102｜仍按 eval_loss 选 checkpoint，与 fake 召回等业务目标不完全一致
+- 日期：2026-12-23　阶段：评测　影响：中
+- 现象（遇到什么问题）：当前 `metric_for_best_model="eval_loss"`，训练脚本没有向 `Trainer` 传 `compute_metrics`；验证曲线在小 val 集上波动明显。loss 最低的 checkpoint 不一定就是 fake 漏检最少或固定误报约束下最合适的 checkpoint。
+- 根因（为什么会这样）：eval loss 是所有验证样本交叉熵的平均值，优化的是整体概率拟合；业务通常对 FN 与 FP 的代价不对称，更关心 fake recall、precision 或指定 FPR 下的 recall。另一个风险是如果用 val 反复选模、又把同一 val 的指标当最终效果，会产生选择偏差。该问题与 P-089/P-094 的阈值校准相关，但此处关注的是"选 checkpoint"，不是"选部署阈值"。
+- 候选方案（有哪些做法）：
+  1. 方案A：继续用 val loss 选模，test 只做最终独立评估。优点：无需改训练流程，概率拟合较平滑；缺点：无法直接表达漏检/误报的业务优先级。
+  2. 方案B：给 `Trainer` 增加 `compute_metrics`，在 val 上输出 accuracy、fake precision/recall/F1，并按业务主指标选 best。优点：选模目标可解释；缺点：小 val 集上的离散指标也会抖动，不能机械地取单次最大值。
+  3. 方案C：按"FPR 不超过某约束时 recall 最大"选模。优点：最贴近有明确误报预算的业务；缺点：需要足够大的 val 集和可靠阈值标定，当前小样本下统计分辨率有限。
+- 最终决策 & 理由（为什么选它）：本轮先保留 A，并坚持 val 用于选择、test 不参与 checkpoint 选择；B 作为下一步改进，C 只有在业务给出明确误报预算且 val 样本量足够时才采用。决定性因素是避免在指标定义和业务成本尚未明确时，再引入一个看似业务化但不稳定的选择标准。
+- 验证方式与结果（解决了吗）：代码检查确认当前仍按 eval_loss 选模；训练后已能从独立 test 集输出 accuracy、fake P/R/F1 和混淆矩阵。**部分解决**：test 独立评估已落地，val 侧业务指标选模尚未实现，不能用 test 指标反复反选 checkpoint。
+- 关联产物：`training/train_wav2vec2.py` 的 `metric_for_best_model`、`evaluate_on_test()`；`service/metrics.py`
+- 可复用经验 & 面试话术：loss 是优化代理，不天然等于业务目标；val 负责选模和标定，test 只负责最终报告。话术：「我们没有把最低 val loss 直接包装成最佳业务模型，因为它不一定对应最低漏检。下一步会在 val 上补 fake recall/F1，等业务误报预算明确后再考虑约束式选模；test 始终只做最终评估，避免一边调一边报。」
+
