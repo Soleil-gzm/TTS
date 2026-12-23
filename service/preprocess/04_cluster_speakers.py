@@ -135,7 +135,7 @@ def choose_k(X: np.ndarray, k_range: tuple[int, int]) -> tuple[int, dict]:
     return best_k, {"ks": ks, "inertia": inertias, "silhouette": sils}
 
 
-def select_k(X: np.ndarray, k_fixed: int | None, elbow_range: tuple[int, int]) -> tuple[int, dict | None]:
+def select_k(X: np.ndarray, k_fixed: int | None, k_range: tuple[int, int]) -> tuple[int, dict | None]:
     n = len(X)
     if k_fixed is not None:
         best_k = int(k_fixed)
@@ -144,8 +144,8 @@ def select_k(X: np.ndarray, k_fixed: int | None, elbow_range: tuple[int, int]) -
         return best_k, None
     if n < 3:
         return 1, None
-    lo = max(2, int(elbow_range[0]))
-    hi = min(int(elbow_range[1]), n - 1)
+    lo = max(2, int(k_range[0]))
+    hi = min(int(k_range[1]), n - 1)
     if lo > hi:
         return 1, None
     return choose_k(X, (lo, hi))
@@ -155,7 +155,7 @@ def select_k(X: np.ndarray, k_fixed: int | None, elbow_range: tuple[int, int]) -
 def run(ctx: Context) -> None:
     cfg = ctx.cfg[STEP_KEY]
     k_fixed = cfg.get("k_fixed")
-    elbow_range = tuple(cfg.get("elbow_range", [2, 20]))
+    k_range = tuple(cfg.get("k_range", [2, 20]))
     model_dir = cfg.get("ecapa_model_dir") or None
 
     ctx.cluster_dir.mkdir(parents=True, exist_ok=True)
@@ -186,7 +186,7 @@ def run(ctx: Context) -> None:
             X = np.stack(embs)
             np.save(emb_path, X)
 
-        best_k, k_scores = select_k(X, k_fixed, elbow_range)
+        best_k, k_scores = select_k(X, k_fixed, k_range)
         print(f"  选定 K={best_k}")
 
         if ctx.force_elbow:

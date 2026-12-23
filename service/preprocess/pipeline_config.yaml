@@ -80,7 +80,7 @@ step_04_cluster:
   enabled: true
   ecapa_model_dir: /home/zimeng/work/projects/TTS/models/spkrec-ecapa-voxceleb
   k_fixed: null             # 整数则跳过 elbow；null = 自动选 K
-  elbow_range: [2, 20]      # 自动选 K 的扫描范围
+  k_range: [2, 20]          # 自动选 K 的扫描范围
 
 
 # ---------------- 05 汇总：合并各类别成统一清单 ----------------
