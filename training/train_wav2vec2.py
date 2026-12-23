@@ -11,17 +11,17 @@
   6. 保存到 <output_dir>，之后在 service_config.yaml 里改 model_dir 指向它
 
 注意：
-  - 标签语义与原模型严格对齐：0=fake, 1=real（id2label 写死）
+  - 标签语义与原模型严格对齐：0=fake, 1=real（由 jsonl 的 label 字段给出）
   - 窗口大小 16000（1 秒@16k）与原训练一致，别改
   - 滑窗起点 = segments[0].start_sec（有效语音段开头），不读 0 秒
 
 用法（Linux/GPU 服务器）：
   cd /home/zimeng/work/projects/TTS/training
   python train_wav2vec2.py \
-      --train_windows_jsonl ../dataset/data_cluster_set/windows/train_windows.jsonl \
-      --val_windows_jsonl   ../dataset/data_cluster_set/windows/val_windows.jsonl \
-      --test_windows_jsonl  ../dataset/data_cluster_set/windows/test_windows.jsonl \
-      --data_root ../dataset/data_cluster_set
+      --train_windows_jsonl ../dataset/ds_v1/manifests/train.jsonl \
+      --val_windows_jsonl   ../dataset/ds_v1/manifests/val.jsonl \
+      --test_windows_jsonl  ../dataset/ds_v1/manifests/test.jsonl \
+      --data_root ../dataset/ds_v1/wav
 
 产物布局（每次运行独立目录，不会互相覆盖）：
   <runs_root>/<run_name>/model/              最终模型（service_config 指向这里）
@@ -165,10 +165,12 @@ def build_windows_from_manifest(
     return windows
 
 
-# ---------------- 06 windows jsonl 模式 ----------------
-# 06_sliding_window.py 产出的格式:
-#   {"file_name": "x.wav", "src_rel_path": "train/fake/x.wav",
-#    "category": "fake", "start_sec": 0.0, "end_sec": 1.0, "speech_ratio": 0.74}
+# ---------------- 07 windows jsonl 模式 ----------------
+# 07_split_dataset.py 产出的格式:
+#   {"file_name": "x.wav", "src_rel_path": "fake/x.wav", "label": 0,
+#    "category": "fake", "cluster_tag": "fake_c0", "split": "train",
+#    "start_sec": 0.0, "end_sec": 1.0, "speech_ratio": 0.74}
+# 标签语义由 jsonl 的 label 字段给出（YAML 里配置，需与模型 id2label 对齐）
 
 
 def build_windows_from_windows_jsonl(
@@ -198,10 +200,14 @@ def build_windows_from_windows_jsonl(
     wav_cache: dict[str, np.ndarray] = {}
 
     for entry in rows:
-        category = entry["category"]
-        if category not in LABEL2ID:
-            continue
-        label_id = LABEL2ID[category]
+        if "label" not in entry:
+            raise KeyError(
+                f"{windows_jsonl} 的记录缺少 label 字段；"
+                f"请用新版 07_split_dataset.py 重新生成"
+            )
+        label_id = int(entry["label"])
+        if label_id not in ID2LABEL:
+            raise ValueError(f"label={label_id} 不在 ID2LABEL {ID2LABEL} 中")
 
         wav_path = data_root / entry["src_rel_path"]
         wav_key = str(wav_path)

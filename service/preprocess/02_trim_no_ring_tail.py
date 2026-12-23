@@ -1,83 +1,91 @@
-"""02_no_ring：按 JSON 里的 duration 字段，从 wav 末尾往前切，保留最后 duration 秒。
+"""02_trim_no_ring_tail：按 JSON 的 duration 保留 wav 末尾，并统一归位到 <out>/wav。
 
-用法（先 conda activate tts-env，再直接 python）:
-    cd /home/zimeng/work/projects/TTS/service/preprocess
-    python 02_trim_no_ring_tail.py                # 按 pipeline_config.json 跑
-    python 02_trim_no_ring_tail.py --run          # 强制跑（无视 enabled）
-    python 02_trim_no_ring_tail.py --print-config
+输入：01 的产出（01 未启用时用 <input>/<raw_subdir>）
+输出：<out>/wav/<category>/**/*.wav
 
-规则:
-    - 以 wav 文件名为 key 查 JSON 里的 duration（秒）
-    - 从最后往前保留 duration 长度，开头部分（响铃/振铃段）丢弃
-    - 数据不匹配时直接报错，不静默通过
-    - 零第三方依赖，仅用 stdlib wave + numpy
+两种模式（YAML step_02_trim.mode）：
+  - json_tail：以文件名为 key 查 JSON 的 duration（秒），从末尾往前保留该长度；
+               数据缺失 / 时长明显不符直接报错，不静默通过
+  - none：只做归位（hardlink，跨盘时退化为复制），不裁剪
+
+用法（在 service/preprocess 下）：
+    python 02_trim_no_ring_tail.py --input /data/raw --output /data/ds_v1
+    python 02_trim_no_ring_tail.py --input /data/raw --output /data/ds_v1 --run
 """
-import argparse
 import json
+import os
+import shutil
 import wave
 from pathlib import Path
 
-import numpy as np
+from common import (
+    Context,
+    Category,
+    context_from_args,
+    list_wavs,
+    load_config,
+    print_step_config,
+    step_parser,
+)
 
-CONFIG_PATH = Path(__file__).parent / "pipeline_config.yaml"
+STEP_KEY = "step_02_trim"
 
 
-def load_cfg(step: str) -> dict:
-    import yaml
-    cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
-    return cfg[step]
-
-
-def load_duration_map(json_path: Path) -> dict:
-    """读 JSON，返回 {recording文件名: duration秒}。"""
+def load_duration_map(json_path: Path, key_field: str, duration_field: str) -> dict[str, float]:
+    if not json_path.is_file():
+        raise FileNotFoundError(f"duration JSON 不存在: {json_path}")
     records = json.loads(json_path.read_text(encoding="utf-8"))
-    mp = {}
+    if not isinstance(records, list):
+        raise ValueError(f"{json_path} 顶层必须是数组")
+
+    dur_map: dict[str, float] = {}
     for r in records:
-        name = r.get("recording")
-        dur = r.get("duration")
+        name = r.get(key_field)
+        dur = r.get(duration_field)
         if not name or dur is None:
-            raise ValueError(f"{json_path.name} 存在缺 recording/duration 的条目: {r}")
-        if not isinstance(dur, (int, float)) or dur <= 0:
-            raise ValueError(f"{json_path.name} duration 非法 ({dur}) for {name}")
-        mp[name] = float(dur)
-    return mp
+            raise ValueError(f"{json_path.name} 存在缺 {key_field}/{duration_field} 的条目: {r}")
+        if isinstance(dur, bool) or not isinstance(dur, (int, float)) or dur <= 0:
+            raise ValueError(f"{json_path.name} {duration_field} 非法 ({dur}) for {name}")
+        dur_map[str(name)] = float(dur)
+    if not dur_map:
+        raise ValueError(f"{json_path} 没有可用条目")
+    return dur_map
 
 
-def resolve_cat_dir(cat_root: Path) -> Path:
-    """定位某一类（real/fake）下的 wav 目录。优先 cat_root/left，否则 cat_root 本身。"""
-    left = cat_root / "left"
-    if left.is_dir():
-        return left
-    if cat_root.is_dir():
-        return cat_root
-    raise FileNotFoundError(f"类别目录不存在: {cat_root} 或 {left}")
+def lookup_duration(dur_map: dict[str, float], src: Path, json_path: Path) -> float:
+    """优先按完整文件名查，其次按不带扩展名的 stem 查。"""
+    for key in (src.name, src.stem):
+        if key in dur_map:
+            return dur_map[key]
+    raise KeyError(f"{src.name} 在 {json_path.name} 中找不到对应 duration")
 
 
 def trim_one(src: Path, dst: Path, duration_sec: float) -> None:
-    """读 wav，保留末尾 duration_sec 秒，写到 dst。保持原采样率/位深/声道。"""
+    """保留末尾 duration_sec 秒，保持原采样率 / 位深 / 声道。"""
     with wave.open(str(src), "rb") as w:
         nch = w.getnchannels()
         sw = w.getsampwidth()
         sr = w.getframerate()
         nframes = w.getnframes()
-        total_sec = nframes / sr
         if nframes == 0:
             raise RuntimeError(f"{src.name}: 空 wav")
+        total_sec = nframes / sr
         keep_frames = int(round(duration_sec * sr))
         if keep_frames > nframes:
             diff = duration_sec - total_sec
             if diff <= 1.0:
-                print(f"  ⚠ {src.name}: wav {total_sec:.3f}s < JSON {duration_sec:.3f}s (差 {diff:.3f}s)，按 wav 全长保留")
+                print(f"  ⚠ {src.name}: wav {total_sec:.3f}s < JSON {duration_sec:.3f}s"
+                      f"（差 {diff:.3f}s），按 wav 全长保留")
                 keep_frames = nframes
             else:
                 raise RuntimeError(
-                    f"{src.name}: wav 实际时长 {total_sec:.3f}s 远短于 JSON duration {duration_sec:.3f}"
-                    f"（差 {diff:.3f}s），拒绝静默处理"
+                    f"{src.name}: wav 实际时长 {total_sec:.3f}s 远短于 JSON duration "
+                    f"{duration_sec:.3f}s（差 {diff:.3f}s），拒绝静默处理"
                 )
-        skip = nframes - keep_frames
-        w.setpos(skip)
+        w.setpos(nframes - keep_frames)
         tail = w.readframes(keep_frames)
 
+    dst.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(dst), "wb") as wo:
         wo.setnchannels(nch)
         wo.setsampwidth(sw)
@@ -85,49 +93,76 @@ def trim_one(src: Path, dst: Path, duration_sec: float) -> None:
         wo.writeframes(tail)
 
 
-def process_category(cat: str, raw_root: Path, out_root: Path, json_path: Path) -> None:
-    if not json_path.exists():
-        raise FileNotFoundError(f"JSON 不存在: {json_path}")
-    dur_map = load_duration_map(json_path)
-    cat_root = raw_root / cat
-    wav_dir = resolve_cat_dir(cat_root)
-    out_dir = out_root / cat
-    out_dir.mkdir(parents=True, exist_ok=True)
-    wavs = sorted(wav_dir.glob("*.wav"))
-    print(f"\n[{cat}] {len(wavs)} 个文件  ({wav_dir} -> {out_dir})")
-    if not wavs:
-        print("  (无文件，跳过)")
-        return
-    ok = 0
+def publish_one(src: Path, dst: Path) -> None:
+    """不改内容地归位：优先 hardlink，跨盘时复制。"""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        dst.unlink()
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def process_category(ctx: Context, cat: Category, mode: str, key_field: str,
+                     duration_field: str) -> int:
+    src_dir = ctx.source_wav_dir(cat)
+    wavs = list_wavs(src_dir, f"类别 {cat.name} 的上游 wav 目录")
+    out_dir = ctx.wav_root / cat.name
+    print(f"\n[{cat.name}] {len(wavs)} 个文件  ({src_dir} -> {out_dir})")
+
+    dur_map = None
+    if mode == "json_tail":
+        if cat.duration_json is None:
+            raise ValueError(
+                f"类别 {cat.name} 未配置 duration_json，但 step_02_trim.mode=json_tail"
+                f"（如不需要裁剪请改成 mode: none）"
+            )
+        dur_map = load_duration_map(cat.duration_json, key_field, duration_field)
+
     for i, src in enumerate(wavs):
-        if src.name not in dur_map:
-            raise KeyError(f"{cat}/{src.name} 在 {json_path.name} 中找不到对应 duration")
-        trim_one(src, out_dir / src.name, dur_map[src.name])
-        ok += 1
-        if (i + 1) % 50 == 0:
+        rel = src.relative_to(src_dir)
+        dst = out_dir / rel
+        if mode == "json_tail":
+            duration = lookup_duration(dur_map, src, cat.duration_json)
+            trim_one(src, dst, duration)
+        else:
+            publish_one(src, dst)
+        if (i + 1) % 200 == 0:
             print(f"  已处理 {i+1}/{len(wavs)}")
-    print(f"  完成 {ok}/{len(wavs)} ✓")
+
+    print(f"  完成 {len(wavs)} 个 ✓")
+    return len(wavs)
+
+
+def run(ctx: Context) -> None:
+    cfg = ctx.cfg[STEP_KEY]
+    mode = cfg.get("mode", "json_tail")
+    if mode not in ("json_tail", "none"):
+        raise ValueError(f"{STEP_KEY}.mode 只能是 json_tail/none，当前: {mode}")
+    key_field = cfg.get("key_field", "recording")
+    duration_field = cfg.get("duration_field", "duration")
+
+    total = 0
+    for cat in ctx.categories.values():
+        total += process_category(ctx, cat, mode, key_field, duration_field)
+    print(f"\n全部完成：{total} 个文件 -> {ctx.wav_root}")
 
 
 def main():
-    ap = argparse.ArgumentParser(description="02_no_ring：按 JSON duration 从 wav 末尾往前切")
-    ap.add_argument("--run", action="store_true", help="无视 enabled 开关强制跑")
-    ap.add_argument("--print-config", action="store_true", help="只打印配置不跑")
+    ap = step_parser("02_trim_no_ring_tail：去响铃 / wav 归位", need_input=True)
     args = ap.parse_args()
 
-    cfg = load_cfg("step_02_no_ring")
-    print("配置:", json.dumps(cfg, ensure_ascii=False, indent=2))
+    cfg = load_config(args.config)
+    print_step_config(cfg, STEP_KEY, args.config)
     if args.print_config:
         return
-    if not cfg.get("enabled") and not args.run:
-        print("enabled=false，跳过。加 --run 强制跑。")
+    if not cfg[STEP_KEY].get("enabled") and not args.run:
+        print(f"{STEP_KEY}.enabled=false，跳过。加 --run 强制执行。")
         return
 
-    raw_root = Path(cfg["raw_root"])
-    out_root = Path(cfg["out_root"])
-    process_category("real", raw_root, out_root, Path(cfg["real_json"]))
-    process_category("fake", raw_root, out_root, Path(cfg["fake_json"]))
-    print(f"\n全部完成。输出目录: {out_root}")
+    ctx = context_from_args(args)
+    run(ctx)
 
 
 if __name__ == "__main__":

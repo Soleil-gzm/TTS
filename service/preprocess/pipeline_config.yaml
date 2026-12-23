@@ -1,132 +1,120 @@
 # =============================================================================
-# data_left_no_ring 预处理管线配置
+# 通用音频预处理管线配置
+#
+# 只有这里定义"有哪些类别、怎么取数、怎么切分"，代码里不出现 fake/real。
+# 路径全部由命令行传入，换数据集不用改本文件（除类别定义与超参）。
 #
 # 【环境准备】（只需一次）
 #   conda activate tts-env
-#   pip install pyyaml numpy webrtcvad "setuptools<81"
+#   pip install -r requirements.txt
 #   pip install torch==2.1.2 torchaudio==2.1.2 --index-url https://download.pytorch.org/whl/cu121
 #
-# 【日常运行】（激活环境后，在本目录下直接 python 即可）
+# 【全自动：01-06 依次执行，07 按下方比例切分】
 #   cd /home/zimeng/work/projects/TTS/service/preprocess
+#   python run_pipeline.py --input /path/to/raw_wav --output /path/to/dataset_out
 #
-#   python 01_split_channels.py            # 拆声道（按下方 enabled 开关）
-#   python 02_trim_no_ring_tail.py          # 去响铃
-#   python 03_label_speech.py               # 打标签
-#   python 04_cluster_speakers.py            # 说话人/信道聚类 + 每类抽 500
-#   python 05_split_dataset.py               # 按 cluster_tag 分层切 train/val/test
-#   python 06_sliding_window.py              # 切 1s 固定窗（记录 start/end，不物理切）
+# 【断点续跑 / 只跑某几步】
+#   python run_pipeline.py --input /path/to/raw_wav --output /path/to/dataset_out --from-step 4
+#   python run_pipeline.py --output /path/to/dataset_out --steps 6,7
+#   python run_pipeline.py --input /path/to/raw_wav --output /path/to/dataset_out --dry-run
 #
-#   # 强制跑（无视 enabled=false）
-#   python 01_split_channels.py --run
+# 【单步调试】（只跑 03 及之后时可以省略 --input）
+#   python 03_label_speech.py --output /path/to/dataset_out --run
+#   python 04_cluster_speakers.py --output /path/to/dataset_out --run
+#   python 07_split_dataset.py --output /path/to/dataset_out --run
+#   # 查看某一步生效配置
+#   python 04_cluster_speakers.py --output /path/to/dataset_out --print-config
 #
-#   # 只看配置不跑
-#   python 03_label_speech.py --print-config
-#
-#   # 03 跑 A(webrtcvad) vs C(silero) 对比
-#   python 03_label_speech.py --compare
-#
-#   # 04 只跑 K 选择（silhouette 扫 K，不出 subset）
-#   python 04_cluster_speakers.py --elbow --run
-#   # 04 全量跑（embedding 落盘后复用，换 K 不必重推理）
-#   python 04_cluster_speakers.py --run
-#   # 04 强制重新提取 embedding（模型/特征变了才需要）
-#   python 04_cluster_speakers.py --run --force-embed
-#
-#   # 05 切 train/val/test（按 cluster_tag 分层）
-#   python 05_split_dataset.py --run
-#
-#   # 06 切 1s 固定窗（train 50% overlap / eval 无 overlap）
-#   python 06_sliding_window.py --run
-#
-# 【开关】每步 enabled=false 就跳过，改 true 或加 --run 才执行
+# 【产物】
+#   <out>/wav/<category>/**/*.wav              归一化后的 wav
+#   <out>/manifests/03_vad/manifest_*.jsonl    有效语音段
+#   <out>/manifests/04_cluster/cluster_tags.jsonl
+#   <out>/manifests/05_all.jsonl               统一清单
+#   <out>/manifests/06_windows.jsonl           候选窗
+#   <out>/manifests/{train,val,test}.jsonl     可直接训练 / 基准测试
 # =============================================================================
 
 
-# ---------------- 01 拆声道：raw 立体声 wav -> split/{real,fake}/{left,right} ----------------
-step_01_split:
-  enabled: false
-  raw_root: /home/zimeng/work/projects/TTS/dataset/load_val/raw_val
-  out_root: /home/zimeng/work/projects/TTS/dataset/load_val/raw_val/split
-  category_map:
-    raw_real: real
-    raw_fake: fake
-
-
-# ---------------- 02 去响铃：按 JSON duration 从 wav 末尾往前切 ----------------
-step_02_no_ring:
-  enabled: false
-  raw_root: /home/zimeng/work/projects/TTS/dataset/load_val/raw_val/split
-  out_root: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring_1000
-  real_json: /home/zimeng/work/projects/TTS/dataset/load_val/真人接听.json
-  fake_json: /home/zimeng/work/projects/TTS/dataset/load_val/语音助手接听.json
-
-
-# ---------------- 03 打标签：输出分 cat + 分 method 的 jsonl ----------------
-step_03_label:
-  enabled: false
-  data_root: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring_1000
-  out_dir: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring_1000
-  methods:           # 要跑的 VAD 方法列表
-    - webrtcvad
-    # - silero
-  compare: false     # true = 强制跑 webrtcvad vs silero 对比
-  compare_n: 5       # 对比模式每类抽几条
+# ---------------- 数据集与类别（唯一需要按数据集修改的地方） ----------------
+dataset:
+  sample_rate: 8000          # 03 期望采样率，不一致会在 warnings 里记录
   categories:
-    - fake
-    - real
+    fake:
+      raw_subdir: raw_fake               # 相对 --input 的子目录
+      duration_json: /home/zimeng/work/projects/TTS/dataset/load_val/语音助手接听.json
+      label: 0                           # 必须与模型 id2label 对齐：0=fake
+    real:
+      raw_subdir: raw_real
+      duration_json: /home/zimeng/work/projects/TTS/dataset/load_val/真人接听.json
+      label: 1                           # 1=real
+
+
+# ---------------- 01 拆声道：raw 立体声 wav -> 单声道 ----------------
+step_01_split:
+  enabled: true
+  channel: left              # left | right：拆出的哪个声道进入后续步骤
+
+
+# ---------------- 02 去响铃：按 JSON duration 从 wav 末尾往前保留 ----------------
+step_02_trim:
+  enabled: true
+  mode: json_tail            # json_tail | none（none = 只把 wav 归位到 <out>/wav，不裁剪）
+  key_field: recording       # JSON 里对应文件名的字段
+  duration_field: duration   # JSON 里保留时长的字段（秒）
+
+
+# ---------------- 03 打标签：VAD 输出有效语音段 ----------------
+step_03_vad:
+  enabled: true
+  method: webrtcvad         # webrtcvad | silero
+  compare: false            # true = 额外跑 webrtcvad vs silero 对比文件
+  compare_n: 5              # 对比模式每类抽几条
   vad:
     webrtcvad:
-      aggressiveness: 2   # 0~3，越大越严格
-      frame_ms: 30       # 仅支持 10/20/30
+      aggressiveness: 2     # 0~3，越大越严格
+      frame_ms: 30          # 仅支持 10/20/30
     silero:
-      threshold: 0.5     # 人声概率阈值
-    min_seg_ms: 200          # 短于该值的段丢弃
+      threshold: 0.5        # 人声概率阈值
+    min_seg_ms: 200         # 短于该值的段丢弃
     min_silence_merge_ms: 300  # 两段间隔小于该值则合并
-    pad_ms: 40               # 段前后保护边
+    pad_ms: 40              # 段前后保护边
 
 
-# ---------------- 04 聚类：ECAPA-TDNN 说话人 embedding + KMeans，fake/real 独立聚 ----------------
+# ---------------- 04 聚类：ECAPA-TDNN 说话人 embedding + KMeans ----------------
+# 只打 cluster_tag，不抽样；数量控制全部交给 07
 step_04_cluster:
-  enabled: false
-  data_root: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring_1000
-  out_dir: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring_1000/cluster
-  ecapa_model_dir: /home/zimeng/work/projects/TTS/models/spkrec-ecapa-voxceleb   # 本地 ECAPA 模型目录（含 embedding_model.ckpt / hyperparams.yaml）；留空则用 speechbrain 在线拉取
-  categories:
-    - fake
-    - real
-  target_n_per_cat: 500     # 每类抽多少条
-  k_fixed: null             # 若设为整数（如 8），跳过 elbow 直接用该 K；null=自动选
+  enabled: true
+  ecapa_model_dir: /home/zimeng/work/projects/TTS/models/spkrec-ecapa-voxceleb
+  k_fixed: null             # 整数则跳过 elbow；null = 自动选 K
   elbow_range: [2, 20]      # 自动选 K 的扫描范围
 
 
-# ---------------- 05 拆分：按 (cat, cluster_tag) 分层切 train/val/test ----------------
-step_05_split:
-  enabled: false
-  cluster_dir: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring_1000/cluster   # 04 的产出目录（含 subset_*.jsonl）
-  data_root: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring_1000            # wav 源根目录（用于 hardlink 取源）
-  out_dir: /home/zimeng/work/projects/TTS/dataset/data_cluster_set                    # 拆分输出目录
-  categories:
-    - fake
-    - real
-  train_ratio: 0.8
-  val_ratio: 0.1
-  test_ratio: 0.1
-  seed: 42                  # 随机种子，固定后可复现
+# ---------------- 05 汇总：合并各类别成统一清单 ----------------
+step_05_manifest:
+  enabled: true
 
 
-# ---------------- 06 切窗：1s 固定窗，train 50% overlap / eval 无 overlap ----------------
-step_06_sliding_window:
-  enabled: false
-  manifests_dir: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/manifests   # 05 产出的 manifest
-  vad_manifest_dir: /home/zimeng/work/projects/TTS/dataset/data_left_no_ring_1000   # 03 产出的 VAD manifest
-  out_dir: /home/zimeng/work/projects/TTS/dataset/data_cluster_set/windows
-  categories:
-    - fake
-    - real
-  vad_method: webrtcvad
+# ---------------- 06 滑窗：生成候选窗（只记 start/end，不物理切） ----------------
+step_06_window:
+  enabled: true
   window_sec: 1.0           # 模型输入 1s
-  train_hop_sec: 0.5        # train 50% overlap
-  eval_hop_sec: 1.0         # val/test 无 overlap
+  hop_sec: 0.5              # 最细 hop，val/test 在 07 里按 eval_hop 抽稀
   min_speech_ratio: 0.5     # 窗内有效语音占比低于此值则丢弃
-  max_windows_per_wav: 10   # 每条 wav 最多切多少窗，超出随机抽
+  max_windows_per_wav: 10   # 每条 wav 最多保留多少个候选窗
+  seed: 42
+
+
+# ---------------- 07 切分：按 (category, cluster_tag) 分层切 train/val/test ----------------
+step_07_split:
+  enabled: true
+  ratios:
+    train: 0.8
+    val: 0.1
+    test: 0.1
+  stratify_by: [category, cluster_tag]
+  eval_hop_sec: 1.0         # val/test 只保留对齐该网格的窗（1s 窗 + 1s hop = 无重叠）
+  per_split_cap:            # 每个 (category, split) 的窗数上限；null = 不限制
+    train: null
+    val: null
+    test: null
   seed: 42
