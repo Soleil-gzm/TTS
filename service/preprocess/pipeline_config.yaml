@@ -63,21 +63,15 @@ step_02_trim:
   duration_field: duration   # JSON 里保留时长的字段（秒）
 
 
-# ---------------- 03 打标签：VAD 输出有效语音段 ----------------
+# ---------------- 03 打标签：webrtcvad 输出有效语音段 ----------------
 step_03_vad:
   enabled: true
-  method: webrtcvad         # webrtcvad | silero
-  compare: false            # true = 额外跑 webrtcvad vs silero 对比文件
-  compare_n: 5              # 对比模式每类抽几条
   vad:
-    webrtcvad:
-      aggressiveness: 2     # 0~3，越大越严格
-      frame_ms: 30          # 仅支持 10/20/30
-    silero:
-      threshold: 0.5        # 人声概率阈值
-    min_seg_ms: 200         # 短于该值的段丢弃
+    aggressiveness: 2     # 0~3，越大越严格
+    frame_ms: 30          # 仅支持 10/20/30
+    min_seg_ms: 200       # 短于该值的段丢弃
     min_silence_merge_ms: 300  # 两段间隔小于该值则合并
-    pad_ms: 40              # 段前后保护边
+    pad_ms: 40            # 段前后保护边
 
 
 # ---------------- 04 聚类：ECAPA-TDNN 说话人 embedding + KMeans ----------------

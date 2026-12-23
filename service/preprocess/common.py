@@ -47,7 +47,6 @@ class Context:
     input_root: Path | None = None
     overwrite: bool = False
     force_embed: bool = False
-    force_compare: bool = False
     force_elbow: bool = False
 
     @property
@@ -157,7 +156,6 @@ def build_context(
     config_path: str | Path | None = None,
     overwrite: bool = False,
     force_embed: bool = False,
-    force_compare: bool = False,
     force_elbow: bool = False,
 ) -> Context:
     dataset = cfg.get("dataset")
@@ -173,7 +171,6 @@ def build_context(
         input_root=Path(input_root).resolve() if input_root else None,
         overwrite=overwrite,
         force_embed=force_embed,
-        force_compare=force_compare,
         force_elbow=force_elbow,
     )
 

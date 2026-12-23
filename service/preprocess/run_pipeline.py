@@ -91,7 +91,6 @@ def main() -> None:
     ap.add_argument("--from-step", type=int, default=None, help="从第几步开始跑到 07")
     ap.add_argument("--overwrite", action="store_true", help="允许覆盖已有 train/val/test.jsonl")
     ap.add_argument("--force-embed", action="store_true", help="04 强制重新提取 embedding")
-    ap.add_argument("--compare", action="store_true", help="03 额外跑 VAD 方法对比")
     ap.add_argument("--print-config", action="store_true", help="只打印配置与计划")
     ap.add_argument("--dry-run", action="store_true", help="只打印计划，不执行")
     args = ap.parse_args()
@@ -112,7 +111,6 @@ def main() -> None:
         config_path=args.config,
         overwrite=args.overwrite,
         force_embed=args.force_embed,
-        force_compare=args.compare,
     )
 
     print("[计划]")

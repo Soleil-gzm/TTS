@@ -104,11 +104,11 @@ def embed_one(path: Path, model_dir: str | None = None) -> np.ndarray:
 
 
 # ---------------- 取数 ----------------
-def load_manifest(ctx: Context, cat: Category, method: str) -> list[dict]:
-    p = ctx.vad_dir / f"manifest_{cat.name}_{method}.jsonl"
+def load_manifest(ctx: Context, cat: Category) -> list[dict]:
+    p = ctx.vad_dir / f"manifest_{cat.name}.jsonl"
     if not p.is_file():
         raise FileNotFoundError(
-            f"VAD manifest 不存在: {p}，请先跑 03_label_speech.py（method={method}）"
+            f"VAD manifest 不存在: {p}，请先跑 03_label_speech.py"
         )
     recs = read_jsonl(p)
     if not recs:
@@ -154,7 +154,6 @@ def select_k(X: np.ndarray, k_fixed: int | None, elbow_range: tuple[int, int]) -
 # ---------------- 主流程 ----------------
 def run(ctx: Context) -> None:
     cfg = ctx.cfg[STEP_KEY]
-    method = ctx.cfg["step_03_vad"].get("method", "webrtcvad")
     k_fixed = cfg.get("k_fixed")
     elbow_range = tuple(cfg.get("elbow_range", [2, 20]))
     model_dir = cfg.get("ecapa_model_dir") or None
@@ -164,7 +163,7 @@ def run(ctx: Context) -> None:
     tag_records: list[dict] = []
 
     for cat in ctx.categories.values():
-        recs = load_manifest(ctx, cat, method)
+        recs = load_manifest(ctx, cat)
         n = len(recs)
         print(f"\n=== [{cat.name}] {n} 条 ===")
 
